@@ -205,24 +205,44 @@ export class Hud {
 
     this.fpsEl = el(this.root, `position:absolute;right:8px;bottom:6px;font-size:10px;opacity:0.5;letter-spacing:2px;`);
 
-    // ---- attract screen ----
+    // ---- attract screen: a showcase over the live cinematic reel ----
+    // everything built so far except vignette/flash/pause/fps is gameplay HUD,
+    // hidden while the reel plays so the city gets the whole frame
+    this.playEls = Array.from(this.root.children).slice(1)
+      .filter((c) => c !== this.flashEl && c !== this.pauseEl && c !== this.fpsEl && c !== this.popupEl) as HTMLElement[];
     this.attractEl = el(this.root, `position:absolute;inset:0;display:flex;flex-direction:column;
-      align-items:center;justify-content:center;background:rgba(5,2,6,0.35);`);
-    el(this.attractEl, `font-size:15px;letter-spacing:12px;color:${CYAN};margin-bottom:10px;`, 'AZUMI SETSUNO PRESENTS');
-    el(this.attractEl, `font-size:76px;font-weight:900;letter-spacing:10px;line-height:1;
-      text-shadow:0 0 30px rgba(255,90,40,0.9),0 0 60px rgba(255,40,40,0.5);`, 'NIGHT RUN');
-    el(this.attractEl, `font-size:30px;font-weight:700;letter-spacing:26px;color:${RED};
-      text-shadow:0 0 20px rgba(255,60,60,0.8);margin-top:4px;`, 'N Y C');
-    const coin = el(this.attractEl, `font-size:24px;letter-spacing:8px;margin-top:56px;font-weight:700;`, 'INSERT COIN [ C ]');
-    coin.animate([{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }], { duration: 1300, iterations: Infinity });
-    this.coinEl = coin;
-    this.attractCreditLine = el(this.attractEl, `font-size:16px;letter-spacing:4px;margin-top:14px;color:${CYAN};`, '');
+      justify-content:flex-end;padding:0 0 calc(30px + env(safe-area-inset-bottom)) 0;`);
+    // letterbox bars + bottom gradient for legibility
+    el(this.attractEl, `position:absolute;left:0;right:0;top:0;height:7vh;background:#000;`);
+    el(this.attractEl, `position:absolute;left:0;right:0;bottom:0;height:62%;
+      background:linear-gradient(to top,rgba(3,1,4,0.92) 0%,rgba(3,1,4,0.55) 45%,transparent 100%);`);
+    this.shotEl = el(this.attractEl, `position:absolute;left:max(28px,4vw);top:calc(7vh + 18px);
+      font-size:11px;letter-spacing:5px;color:${CYAN};opacity:0.9;display:flex;align-items:center;gap:10px;`);
+    this.cutEl = el(this.attractEl, `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;`);
 
+    const row = el(this.attractEl, `position:relative;display:flex;align-items:flex-end;justify-content:space-between;
+      gap:24px;flex-wrap:wrap;padding:0 max(28px,4vw);`);
+    const left = el(row, `display:flex;flex-direction:column;align-items:flex-start;max-width:640px;`);
+    el(left, `font-size:12px;letter-spacing:10px;color:${CYAN};margin-bottom:8px;`, 'AZUMI SETSUNO PRESENTS');
+    el(left, `font-size:clamp(44px,8vw,88px);font-weight:900;letter-spacing:8px;line-height:0.95;color:${AMBER};
+      text-shadow:0 0 30px rgba(255,90,40,0.85),0 0 70px rgba(255,40,40,0.45);`, 'NIGHT RUN');
+    el(left, `font-size:clamp(18px,2.6vw,28px);font-weight:700;letter-spacing:22px;color:${RED};
+      text-shadow:0 0 18px rgba(255,60,60,0.8);margin-top:6px;`, 'N Y C');
+    this.taglineEl = el(left, `font-size:14px;letter-spacing:3px;color:#fff;opacity:0.85;margin-top:18px;
+      line-height:1.6;min-height:22px;transition:opacity 0.5s;text-transform:none;`, '');
+    const cta = el(left, `margin-top:22px;padding:12px 26px;font-size:20px;font-weight:800;letter-spacing:7px;
+      color:#0a0508;background:${AMBER};box-shadow:0 0 28px rgba(255,150,40,0.55);`, 'PRESS ENTER TO DRIVE');
+    cta.animate([{ boxShadow: '0 0 14px rgba(255,150,40,0.35)' }, { boxShadow: '0 0 34px rgba(255,150,40,0.85)' },
+      { boxShadow: '0 0 14px rgba(255,150,40,0.35)' }], { duration: 1800, iterations: Infinity });
+    this.coinEl = cta;
+    this.attractCreditLine = el(left, `font-size:11px;letter-spacing:4px;margin-top:10px;color:${CYAN};opacity:0.8;`, '');
+
+    const right = el(row, `display:flex;flex-direction:column;align-items:flex-end;gap:14px;`);
     // daily panel: today's route status, streak, tonight's weather. Tappable
     // (data-nrbtn keeps the touch "tap anywhere" coin/start from firing too)
-    this.dailyEl = el(this.attractEl, `margin-top:26px;padding:10px 22px;text-align:center;
-      pointer-events:auto;cursor:pointer;background:rgba(6,4,10,0.45);line-height:1.9;
-      max-width:calc(100vw - 32px);box-sizing:border-box;`);
+    this.dailyEl = el(right, `padding:10px 20px;text-align:right;
+      pointer-events:auto;cursor:pointer;background:rgba(6,4,10,0.55);line-height:1.9;
+      max-width:calc(100vw - 56px);box-sizing:border-box;`);
     this.dailyEl.dataset.nrbtn = '1';
     this.dailyEl.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -230,9 +250,27 @@ export class Hud {
     });
     this.dailyBody = el(this.dailyEl, `pointer-events:none;`);
     brackets(this.dailyEl, 'rgba(88,230,255,0.55)', 7);
-    this.hintEl = el(this.attractEl, `font-size:12px;letter-spacing:3px;margin-top:44px;opacity:0.75;line-height:2;text-align:center;`,
-      'W/&#8593; THROTTLE &nbsp; S/&#8595; BRAKE &nbsp; A D STEER &nbsp; SPACE HANDBRAKE<br/>R FLIP RESCUE &nbsp; P TUNING PANEL &nbsp; RUN THE BLUE RINGS &nbsp; TUNNELS WARP CROSSTOWN');
-    this.dataStampEl = el(this.attractEl, `font-size:10px;letter-spacing:2px;margin-top:26px;opacity:0.5;text-align:center;line-height:1.8;`);
+    this.hintEl = el(right, `font-size:10px;letter-spacing:3px;opacity:0.6;line-height:2;text-align:right;`,
+      'W/&#8593; THROTTLE &nbsp; S/&#8595; BRAKE &nbsp; A D STEER<br/>SPACE HANDBRAKE &nbsp; R FLIP RESCUE &nbsp; ESC PAUSE');
+    this.dataStampEl = el(this.attractEl, `position:absolute;right:max(28px,4vw);top:calc(7vh + 18px);
+      font-size:9px;letter-spacing:2px;opacity:0.45;text-align:right;line-height:1.8;max-width:42vw;`);
+
+    this.dataStampEl.className = 'nr-wide';
+    this.hintEl.className = 'nr-wide';
+    const taglines = [
+      'Real midtown Manhattan, rebuilt from OpenStreetMap — every avenue, every tower.',
+      'Restore an \u201988 Supra Turbo A, one earned part at a time.',
+      'Tear through storms on the West Side Highway, the FDR and the Lincoln Tunnel.',
+      'Crash hard: panels tear off, the frame crumples, the run is on the line.',
+      'One Daily Route, the same for every driver. Keep the streak alive.',
+    ];
+    let ti = 0;
+    const nextTag = () => {
+      this.taglineEl.style.opacity = '0';
+      setTimeout(() => { this.taglineEl.textContent = taglines[ti++ % taglines.length]; this.taglineEl.style.opacity = '0.85'; }, 500);
+    };
+    nextTag();
+    setInterval(nextTag, 5000);
 
     // ---- game over ----
     this.gameOverEl = el(this.root, `position:absolute;inset:0;display:none;flex-direction:column;
@@ -345,6 +383,16 @@ export class Hud {
   private attractCreditLine!: HTMLDivElement;
   private pauseEl!: HTMLDivElement;
   private coinEl!: HTMLDivElement;
+  private playEls: HTMLElement[] = [];
+  private shotEl!: HTMLDivElement;
+  private cutEl!: HTMLDivElement;
+  private taglineEl!: HTMLDivElement;
+
+  /** new showcase shot: quick dip to black + caption */
+  setShot(caption: string) {
+    this.cutEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' });
+    this.shotEl.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${RED};box-shadow:0 0 8px ${RED};"></span>${caption}`;
+  }
   private hintEl!: HTMLDivElement;
   private dataStampEl!: HTMLDivElement;
 
@@ -362,7 +410,7 @@ export class Hud {
   /** compact layout + touch wording, leaves room for on-screen controls */
   setTouchMode() {
     this.touchMode = true;
-    this.coinEl.textContent = 'TAP TO START';
+    this.coinEl.textContent = 'TAP TO DRIVE';
     this.hintEl.innerHTML =
       'ON-SCREEN PEDALS &nbsp; DRIFT = HANDBRAKE<br/>&#10227; FLIP RESCUE &nbsp; &#10074;&#10074; PAUSE &nbsp; RUN THE BLUE RINGS';
     // compact the cluster and hide the side panels: thumbs need the corners
@@ -489,7 +537,7 @@ export class Hud {
   setCredits(n: number) {
     this.credits.textContent = `CREDITS ${n}`;
     this.attractCreditLine.textContent =
-      n > 0 ? `${n} CREDIT${n > 1 ? 'S' : ''} — PRESS ENTER TO START` : 'NO CREDITS';
+      n > 0 ? `${n} CREDIT${n > 1 ? 'S' : ''} READY` : 'NO CREDITS — PRESS C';
   }
   setCheckpoints(k: number, n: number, daily = false) {
     this.checkpoints.textContent = `${daily ? 'DAILY CP' : 'CHECKPOINT'} ${k}/${n}`;
@@ -521,6 +569,8 @@ export class Hud {
   }
   showAttract(v: boolean) {
     this.attractEl.style.display = v ? 'flex' : 'none';
+    for (const e of this.playEls) e.style.visibility = v ? 'hidden' : '';
+    document.body.classList.toggle('nr-attract', v);
   }
   showGameOver(reason: string | null, credits: number, countdown: number) {
     if (!reason) {

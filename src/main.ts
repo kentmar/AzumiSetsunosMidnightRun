@@ -56,6 +56,7 @@ async function boot() {
   const particles = new Particles(scene);
   const vehicle = new PlayerVehicle(world, scene, RAPIER);
   const chase = new ChaseCamera(world, RAPIER);
+  chase.onShot = (c) => hud.setShot(c);
 
   let game: Game;
   const crash = new CrashSystem(
@@ -350,8 +351,9 @@ async function boot() {
 
     if (game.state === 'attract') {
       vehicle.worldPosition(camPos);
-      chase.attract(now / 1000, camPos);
+      chase.showcase(now / 1000, camPos);
     } else {
+      chase.resetShowcase();
       chase.update(realDt, vehicle, crash);
     }
     audio.update(realDt, {

@@ -24,6 +24,7 @@ export class TouchControls {
     this.root = document.createElement('div');
     this.root.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:20;
       font-family:"Avenir Next","Segoe UI",Roboto,sans-serif;`;
+    this.root.className = 'nr-touch';
     document.body.appendChild(this.root);
 
     // steer, bottom-left
