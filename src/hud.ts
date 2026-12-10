@@ -241,7 +241,7 @@ export class Hud {
     cta.animate([{ boxShadow: '0 0 14px rgba(255,150,40,0.35)' }, { boxShadow: '0 0 34px rgba(255,150,40,0.85)' },
       { boxShadow: '0 0 14px rgba(255,150,40,0.35)' }], { duration: 1800, iterations: Infinity });
     this.coinEl = cta;
-    this.attractCreditLine = el(left, `font-size:11px;letter-spacing:4px;margin-top:10px;color:${CYAN};opacity:0.8;`, '');
+    this.attractCreditLine = el(left, `font-size:13px;font-weight:700;letter-spacing:4px;margin-top:12px;color:${CYAN};opacity:0.95;`, '');
 
     const right = el(row, `display:flex;flex-direction:column;align-items:flex-end;gap:14px;`);
     // daily panel: today's route status, streak, tonight's weather. Tappable
@@ -574,8 +574,8 @@ export class Hud {
   setCredits(n: number) {
     this.credits.textContent = `${n.toLocaleString()} CR`;
     this.attractCreditLine.textContent = n > 0
-      ? `${n.toLocaleString()} CREDITS EARNED · ≈ ${creditsToDollars(n)} OFF · PROVISIONAL`
-      : 'EARN CREDITS TOWARD AZUMI SETSUNO MERCH';
+      ? `${n.toLocaleString()} CREDITS · ≈ ${creditsToDollars(n)} OFF REAL SUPRA PARTS & GEAR · PROVISIONAL`
+      : 'EARN CREDITS FOR REAL SUPRA PARTS & GEAR';
   }
   setCheckpoints(k: number, n: number, daily = false) {
     this.checkpoints.textContent = `${daily ? 'DAILY CP' : 'CHECKPOINT'} ${k}/${n}`;
