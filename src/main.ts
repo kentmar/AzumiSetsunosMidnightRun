@@ -129,7 +129,7 @@ async function boot() {
   // goes through a keypress or a tap, so we start it on the first one.
   const audio = new AudioSystem();
   const wakeAudio = () => audio.start();
-  for (const code of ['Enter', 'KeyD', 'Space', 'KeyW', 'ArrowUp']) input.onPress(code, wakeAudio);
+  for (const code of ['Enter', 'KeyD', 'KeyE', 'Space', 'KeyW', 'ArrowUp']) input.onPress(code, wakeAudio);
   addEventListener('pointerdown', wakeAudio, { once: false });
   crash.onImpact = (dv) => audio.impact(dv);
   hud.onPopup = (text) => {
@@ -312,7 +312,7 @@ async function boot() {
 
     if (mapOpen) {
       vehicle.worldPosition(camPos);
-      minimap.renderFull(camPos, vehicle.forwardDir(mapFwd), game.checkpointTarget, game.gasPositions);
+      minimap.renderFull(camPos, vehicle.forwardDir(mapFwd), game.checkpointTarget, game.gasPositions, game.raceLine);
       composer.render(); // sim frozen behind the map
       return;
     }
@@ -389,7 +389,8 @@ async function boot() {
       camPos,
       vehicle.forwardDir(mapFwd),
       game.checkpointTarget,
-      game.gasPositions
+      game.gasPositions,
+      game.raceLine
     );
 
     fpsAcc += realDt;

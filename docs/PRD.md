@@ -142,7 +142,7 @@ Phases 1–2 need no backend and can ship to the current Cloudflare Pages deploy
 ## 08 Owner decisions
 
 - **Now:** Credit earn rates per activity and a daily earn cap (needed before Credits have real value); reference phone; first reward part.
-- **Before 2:** endurance lap count, loop variant (with or without tunnel), pit count and costs.
+- **Decided (9 Dec 2026):** endurance = 3 laps; the final lap goes through the Lincoln Tunnel; no pit stops, gas cans on the racing line instead.
 - **Before 3:** backend host (stay on Cloudflare vs. another provider); account method; guest lifetime; library look and naming.
 - **Before 4:** GM inside or outside the 50 seats; server-driven vs. cosmetic traffic; region and budget.
 - **Before 5:** biometric-only vs. PIN fallback; recovery; capture device and retention.

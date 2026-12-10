@@ -221,7 +221,8 @@ export class Minimap {
     pos: THREE.Vector3,
     forward: THREE.Vector3,
     checkpoint: THREE.Vector3 | null,
-    gas: THREE.Vector3[]
+    gas: THREE.Vector3[],
+    line: THREE.Vector3[] | null = null
   ) {
     if (!this.fullOpen) return;
     const ctx = this.fullCtx;
@@ -243,6 +244,19 @@ export class Minimap {
       ctx.fill();
       ctx.shadowBlur = 0;
     };
+    if (line && line.length > 1) {
+      ctx.strokeStyle = 'rgba(255,70,220,0.9)';
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < line.length; i++) {
+        const [lx, ly] = toPx(line[i].x, line[i].z);
+        // the tunnel warp is a jump, not a road: lift the pen across it
+        const jump = i > 0 && Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z) > 600;
+        if (i === 0 || jump) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+    }
     for (const g of gas) dot(g, '#3dff8e', 5);
     if (checkpoint) {
       dot(checkpoint, '#41a8ff', 8 + Math.sin(performance.now() * 0.006) * 2.5);
@@ -275,7 +289,8 @@ export class Minimap {
     pos: THREE.Vector3,
     forward: THREE.Vector3,
     checkpoint: THREE.Vector3 | null,
-    gas: THREE.Vector3[]
+    gas: THREE.Vector3[],
+    line: THREE.Vector3[] | null = null
   ) {
     if (!visible) {
       this.wrap.style.display = 'none';
@@ -323,6 +338,18 @@ export class Minimap {
       ctx.fill();
       ctx.shadowBlur = 0;
     };
+    if (line && line.length > 1) {
+      ctx.strokeStyle = 'rgba(255,70,220,0.85)';
+      ctx.lineWidth = 2.5 * this.dpr;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < line.length; i++) {
+        const lx = (line[i].x - pos.x) * pxPerM, ly = (line[i].z - pos.z) * pxPerM;
+        const jump = i > 0 && Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z) > 600;
+        if (i === 0 || jump) ctx.moveTo(lx, ly); else ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+    }
     for (const g of gas) mark(g, '#3dff8e', 3, false);
     if (checkpoint) {
       const pulse = 4.5 + Math.sin(performance.now() * 0.006) * 1.5;

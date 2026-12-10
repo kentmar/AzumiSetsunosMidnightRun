@@ -244,6 +244,17 @@ export class Hud {
     this.attractCreditLine = el(left, `font-size:13px;font-weight:700;letter-spacing:4px;margin-top:12px;color:${CYAN};opacity:0.95;`, '');
 
     const right = el(row, `display:flex;flex-direction:column;align-items:flex-end;gap:14px;`);
+    // endurance panel: the Midtown Night Loop. Tappable like the daily panel
+    this.enduranceEl = el(right, `padding:10px 20px;text-align:right;
+      pointer-events:auto;cursor:pointer;background:rgba(6,4,10,0.55);line-height:1.9;
+      max-width:calc(100vw - 56px);box-sizing:border-box;`);
+    this.enduranceEl.dataset.nrbtn = '1';
+    this.enduranceEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.onEnduranceTap?.();
+    });
+    this.enduranceBody = el(this.enduranceEl, `pointer-events:none;`);
+    brackets(this.enduranceEl, 'rgba(255,184,77,0.6)', 7);
     // daily panel: today's route status, streak, tonight's weather. Tappable
     // (data-nrbtn keeps the touch "tap anywhere" coin/start from firing too)
     this.dailyEl = el(right, `padding:10px 20px;text-align:right;
@@ -335,6 +346,57 @@ export class Hud {
   /** set by main: the daily panel was clicked/tapped */
   onDailyTap?: () => void;
 
+  private enduranceEl!: HTMLDivElement;
+  private enduranceBody!: HTMLDivElement;
+  /** set by Game: the endurance panel was clicked/tapped */
+  onEnduranceTap?: () => void;
+
+  /** attract-screen endurance panel */
+  setEndurance(best: number | null, paidToday: boolean) {
+    const go = this.touchMode ? 'TAP HERE TO RACE' : 'PRESS E TO RACE';
+    this.enduranceBody.innerHTML = `
+      <div style="font-size:11px;letter-spacing:5px;color:${AMBER};">ENDURANCE &middot; MIDTOWN NIGHT LOOP</div>
+      <div style="font-size:13px;letter-spacing:3px;color:#fff;">3 LAPS &middot; ~25 KM &middot; FINAL LAP VIA LINCOLN TUNNEL</div>
+      <div style="font-size:13px;letter-spacing:3px;">BEST <span style="color:#fff;">${best !== null ? formatTime(best) : '&mdash;'}</span>
+        &middot; ${paidToday ? '<span style="opacity:0.6">FINISH BONUS PAID TODAY</span>' : 'FINISH +25 CR'}</div>
+      <div style="font-size:12px;letter-spacing:4px;color:${CYAN};opacity:0.9;">${go}</div>`;
+  }
+
+  /** race HUD: lap + gate counter */
+  setLap(lap: number, laps: number, cp: number, cps: number) {
+    this.checkpoints.textContent = `LAP ${Math.min(lap, laps)}/${laps} · GATE ${cp}/${cps}`;
+  }
+
+  /** endurance finish screen */
+  showEnduranceResults(r: {
+    total: number; laps: number[]; best: number | null; newBest: boolean;
+    lapCredits: number; finishPay: number; runEarned: number;
+  }) {
+    this.resultsEl.style.display = 'flex';
+    this.popupT = 0;
+    this.popupEl.style.opacity = '0';
+    const rows = r.laps.map((t, i) => `<div style="display:flex;justify-content:space-between;gap:40px;color:#fff;">
+      <span>LAP ${i + 1}${i === r.laps.length - 1 ? ' &middot; TUNNEL' : ''}</span><span>${formatTime(t)}</span></div>`).join('');
+    this.resultsBody.innerHTML = `
+      <div style="font-size:14px;letter-spacing:10px;color:${AMBER};">ENDURANCE &middot; MIDTOWN NIGHT LOOP</div>
+      <div style="font-size:44px;font-weight:900;letter-spacing:8px;margin-top:8px;
+        text-shadow:0 0 26px rgba(255,150,40,0.8);">FINISHED</div>
+      <div style="display:flex;justify-content:center;margin-top:16px;">${numerals(formatTime(r.total), 46, '#fff', 1.05, 2.1)}</div>
+      <div style="margin-top:8px;font-size:13px;letter-spacing:3px;">${r.newBest
+        ? `<span style="color:${CYAN};font-size:14px;letter-spacing:4px;">NEW BEST</span>`
+        : `BEST ${r.best !== null ? formatTime(r.best) : '&mdash;'}`}</div>
+      <div style="margin-top:14px;font-size:15px;letter-spacing:3px;color:${AMBER};line-height:1.8;">
+        LAPS +${r.lapCredits} CR${r.finishPay ? `<br/>FINISH +${r.finishPay} CR` : '<br/><span style="opacity:0.6">FINISH BONUS ALREADY PAID TODAY</span>'}
+        <br/><span style="color:#fff;">THIS RACE +${r.runEarned} CR</span></div>
+      <div style="position:relative;margin:22px auto 0;padding:12px 20px;width:max-content;min-width:260px;
+        font-size:14px;letter-spacing:3px;line-height:1.9;background:rgba(6,4,10,0.45);" data-lb>
+        <div style="font-size:11px;letter-spacing:5px;color:${CYAN};margin-bottom:4px;">LAP TIMES</div>
+        ${rows}
+      </div>`;
+    const lb = this.resultsBody.querySelector('[data-lb]') as HTMLDivElement | null;
+    if (lb) brackets(lb, 'rgba(88,230,255,0.45)', 6);
+  }
+
   /** tonight's weather name for the daily panel */
   setSkyLabel(label: string) {
     this.skyLabel = label;
@@ -359,13 +421,13 @@ export class Hud {
   }
 
   /** Daily Route clock under the checkpoint counter; null hides it */
-  setDailyTimer(seconds: number | null) {
+  setDailyTimer(seconds: number | null, label = 'DAILY') {
     if (seconds === null) {
       this.dailyTimer.style.display = 'none';
       return;
     }
     this.dailyTimer.style.display = 'block';
-    this.dailyTimer.innerHTML = `<i></i>DAILY ${formatTime(seconds)}`;
+    this.dailyTimer.innerHTML = `<i></i>${label} ${formatTime(seconds)}`;
   }
 
   showResults(r: ResultsView | null) {

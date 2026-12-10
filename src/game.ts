@@ -11,6 +11,10 @@ import {
   DailyStore, buildDailyRoute, localDateKey, type LeaderboardSource,
 } from './daily';
 import { CreditWallet, EARN } from './credits';
+import {
+  buildEnduranceRoute, ENDURANCE_LAPS, ENDURANCE_LAP_CREDITS, ENDURANCE_FINISH_CREDITS,
+  type EnduranceRoute,
+} from './endurance';
 
 // Arcade shell: attract -> running -> totaled -> free respawn.
 // Owns the Credit wallet (earned, provisional), fuel, the checkpoint sprint, gas pickups, and the boundary.
@@ -18,11 +22,20 @@ import { CreditWallet, EARN } from './credits';
 // (D on the attract screen), which ends on a results screen.
 
 export type GameState = 'attract' | 'running' | 'gameover' | 'results';
-export type RunMode = 'arcade' | 'daily';
+export type RunMode = 'arcade' | 'daily' | 'endurance';
+
+const KEY_ENDURANCE = 'nightrun-endurance';
+interface EnduranceSave { best: number | null; paidDay: string | null }
+function loadEndurance(): EnduranceSave {
+  try { return { best: null, paidDay: null, ...JSON.parse(localStorage.getItem(KEY_ENDURANCE) ?? '{}') }; }
+  catch { return { best: null, paidDay: null }; }
+}
 
 const CHECKPOINT_COUNT = 6;
 /** DMV screen: Drive again unlocks after this beat (intentional micro-friction) */
 const DRIVE_AGAIN_DELAY = 1.5;
+/** endurance: fastest believable average speed between gates (m/s ≈ 250 mph) */
+const MAX_GATE_SPEED = 112;
 const SPAWN = CITY_SPAWN;
 
 const _v = new THREE.Vector3();
@@ -70,6 +83,16 @@ export class Game {
   /** sim-time on the current checkpoint set; pauses and slow-mo don't count */
   private sprintTime = 0;
   private resultsCountdown = 0;
+
+  /** the Midtown Night Loop (built once from the road graph) */
+  private route: EnduranceRoute | null = null;
+  private routeGas: { mesh: THREE.Mesh; pos: THREE.Vector3; cooldown: number }[] = [];
+  private endurance = loadEndurance();
+  /** laps completed in the current endurance run */
+  private lapsDone = 0;
+  private lapTimes: number[] = [];
+  private lapStart = 0;
+  private lastGateTime = 0;
 
   constructor(
     private scene: THREE.Scene,
@@ -121,6 +144,12 @@ export class Game {
     input.onPress('KeyD', () => {
       if (this.state === 'attract') this.start('daily');
     });
+    input.onPress('KeyE', () => {
+      if (this.state === 'attract') this.start('endurance');
+    });
+    this.hud.onEnduranceTap = () => {
+      if (this.state === 'attract') this.start('endurance');
+    };
     this.hud.onDriveAgain = () => this.driveAgain();
     input.onPress('KeyR', () => {
       if (this.state !== 'running') return;
@@ -137,6 +166,7 @@ export class Game {
 
     this.hud.setCredits(this.wallet.balance);
     this.refreshDaily();
+    this.refreshEndurance();
     this.hud.showAttract(true);
     this.vehicle.reset(SPAWN, SPAWN_YAW);
   }
@@ -145,6 +175,31 @@ export class Game {
   private refreshDaily() {
     const today = localDateKey();
     this.hud.setDaily(today, this.daily.streak(today), this.daily.dayBest(today));
+  }
+
+  private refreshEndurance() {
+    this.hud.setEndurance(this.endurance.best, this.endurance.paidDay === localDateKey());
+  }
+
+  /** build the loop on first use (Dijkstra over ~1k nodes: a few ms) */
+  private ensureRoute(): EnduranceRoute {
+    if (this.route) return this.route;
+    this.route = buildEnduranceRoute(this.city.portals);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x53ff8e });
+    for (const pos of this.route.gas) {
+      // bigger than the arcade cans: you hit these at 100 mph
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.8), mat);
+      mesh.position.set(pos.x, pos.y + 1.2, pos.z);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.routeGas.push({ mesh, pos, cooldown: 0 });
+    }
+    return this.route;
+  }
+
+  private setRaceGas(on: boolean) {
+    for (const c of this.gasCans) c.mesh.visible = !on;
+    for (const c of this.routeGas) { c.mesh.visible = on; c.cooldown = 0; }
   }
 
   private start(mode: RunMode = 'arcade') {
@@ -159,7 +214,17 @@ export class Game {
     this.runTime = 0;
     this.vehicle.reset(SPAWN, SPAWN_YAW);
     this.mode = mode;
-    if (mode === 'daily') {
+    this.setRaceGas(mode === 'endurance');
+    if (mode === 'endurance') {
+      const r = this.ensureRoute();
+      this.vehicle.reset(r.start, r.startYaw);
+      this.cpTargets = r.checkpoints.map((c) => c.clone());
+      this.lapsDone = 0;
+      this.lapTimes = [];
+      this.lapStart = 0;
+      this.lastGateTime = 0;
+      this.startSet();
+    } else if (mode === 'daily') {
       this.runDate = localDateKey();
       this.cpTargets = buildDailyRoute(this.runDate, this.checkpointPool(), SPAWN);
       this.startSet();
@@ -169,7 +234,8 @@ export class Game {
     this.hud.showTotaled(null);
     this.hud.showResults(null);
     this.hud.setCredits(this.wallet.balance);
-    this.hud.popup(mode === 'daily' ? 'DAILY ROUTE — GO!' : 'GO!');
+    this.hud.popup(mode === 'daily' ? 'DAILY ROUTE — GO!'
+      : mode === 'endurance' ? `MIDTOWN NIGHT LOOP — LAP 1/${ENDURANCE_LAPS}` : 'GO!');
     this.onRespawn?.();
   }
 
@@ -197,6 +263,11 @@ export class Game {
     this.state = 'running';
     this.goReason = null;
     this.hud.showTotaled(null);
+    // a total ends the race (no respawns in endurance); back to free roam
+    if (this.mode === 'endurance') {
+      this.mode = 'arcade';
+      this.setRaceGas(false);
+    }
     // an arcade total costs the checkpoint set you were on
     if (this.mode === 'arcade') this.rollCheckpoints();
     this.hud.popup('BACK ON THE STREET');
@@ -208,8 +279,15 @@ export class Game {
     return this.state === 'running' ? this.cpTargets[this.cpIndex] ?? null : null;
   }
 
+  /** racing line for the current lap (minimap), or null outside a race */
+  get raceLine(): THREE.Vector3[] | null {
+    if (this.state !== 'running' || this.mode !== 'endurance' || !this.route) return null;
+    return this.route.lines[Math.min(this.lapsDone, this.route.lines.length - 1)];
+  }
+
   /** gas pickup positions (minimap) */
   get gasPositions(): THREE.Vector3[] {
+    if (this.mode === 'endurance') return this.routeGas.filter((c) => c.cooldown <= 0).map((c) => c.pos);
     return this.gasCans.map((c) => c.pos);
   }
 
@@ -222,7 +300,8 @@ export class Game {
     this.hud.setWarning(null);
     this.hud.setDailyTimer(null);
     this.hud.showTotaled({
-      reason,
+      reason: this.mode === 'endurance'
+        ? `${reason} — RACE OVER ON LAP ${this.lapsDone + 1} OF ${ENDURANCE_LAPS}` : reason,
       runEarned: this.runEarned,
       balance: this.wallet.balance,
     });
@@ -260,7 +339,8 @@ export class Game {
     this.cpIndex = 0;
     this.sprintTime = 0;
     this.pointRingAtCurrent();
-    this.hud.setCheckpoints(0, this.cpTargets.length, this.mode === 'daily');
+    if (this.mode === 'endurance') this.hud.setLap(1, ENDURANCE_LAPS, 0, this.cpTargets.length);
+    else this.hud.setCheckpoints(0, this.cpTargets.length, this.mode === 'daily');
   }
 
   /** Daily Route crossed the last ring: bank the time, pay out, show results */
@@ -294,9 +374,37 @@ export class Game {
       .catch(() => { /* board unavailable: the local result is already shown */ });
   }
 
+  /** crossed the line on the final lap: bank the time, pay out, results */
+  private finishEndurance() {
+    const total = this.sprintTime;
+    const today = localDateKey();
+    const prevBest = this.endurance.best;
+    const newBest = prevBest === null || total < prevBest;
+    if (newBest) this.endurance.best = total;
+    let finishPay = 0;
+    if (this.endurance.paidDay !== today) {
+      finishPay = this.pay(ENDURANCE_FINISH_CREDITS, '');
+      this.endurance.paidDay = today;
+    }
+    try { localStorage.setItem(KEY_ENDURANCE, JSON.stringify(this.endurance)); } catch { /* private */ }
+    this.hud.onPopup?.('ENDURANCE COMPLETE');
+    this.state = 'results';
+    this.resultsCountdown = 20;
+    this.ring.visible = false;
+    this.beacon.visible = false;
+    this.setRaceGas(false);
+    this.hud.setDailyTimer(null);
+    this.hud.setWarning(null);
+    this.hud.showEnduranceResults({
+      total, laps: this.lapTimes.slice(), best: this.endurance.best, newBest,
+      lapCredits: ENDURANCE_LAP_CREDITS * ENDURANCE_LAPS, finishPay, runEarned: this.runEarned,
+    });
+  }
+
   private backToAttract() {
     this.state = 'attract';
     this.mode = 'arcade';
+    this.setRaceGas(false);
     this.goReason = null;
     this.sinking = 0;
     this.vehicle.body.setLinearDamping(0);
@@ -306,6 +414,7 @@ export class Game {
     this.hud.showResults(null);
     this.hud.setDailyTimer(null);
     this.refreshDaily();
+    this.refreshEndurance();
     this.hud.showAttract(true);
     this.ring.visible = false;
     this.beacon.visible = false;
@@ -320,6 +429,43 @@ export class Game {
     this.beacon.position.set(t.x, g + 130, t.z);
     this.ring.visible = true;
     this.beacon.visible = true;
+  }
+
+  /** passed the current endurance checkpoint */
+  private enduranceGate() {
+    const r = this.route!;
+    const i = this.cpIndex;
+    // plausibility: the gate only counts once the average speed since the last
+    // gate is believable (~250 mph cap). The tunnel exit is a warp, so exempt.
+    // The real check is server-side (PRD P8); this just stops casual teleports.
+    if (i > 0 && i !== r.tunnelEntry + 1) {
+      const a = this.cpTargets[i - 1], b = this.cpTargets[i];
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      if (dist / Math.max(1e-3, this.sprintTime - this.lastGateTime) > MAX_GATE_SPEED) return;
+    }
+    this.lastGateTime = this.sprintTime;
+    this.cpIndex++;
+    if (r.lapEnds.includes(i)) {
+      const lapTime = this.sprintTime - this.lapStart;
+      this.lapStart = this.sprintTime;
+      this.lapTimes.push(lapTime);
+      this.lapsDone++;
+      this.pay(ENDURANCE_LAP_CREDITS, '');
+      if (this.lapsDone >= ENDURANCE_LAPS) {
+        this.finishEndurance();
+        return;
+      }
+      const next = this.lapsDone + 1;
+      this.hud.popup(next === ENDURANCE_LAPS
+        ? `FINAL LAP — TAKE THE LINCOLN TUNNEL · +${ENDURANCE_LAP_CREDITS} CR`
+        : `LAP ${next}/${ENDURANCE_LAPS} · +${ENDURANCE_LAP_CREDITS} CR`);
+    } else if (i === r.tunnelEntry) {
+      this.hud.popup('INTO THE LINCOLN TUNNEL');
+    } else {
+      this.hud.popup('CHECKPOINT');
+    }
+    this.hud.setLap(this.lapsDone + 1, ENDURANCE_LAPS, this.cpIndex, this.cpTargets.length);
+    this.pointRingAtCurrent();
   }
 
   fixedUpdate(dt: number) {
@@ -353,7 +499,9 @@ export class Game {
     // north/south mirror perimeter (east/west is the river — handled below)
     const B = BORDER;
     const dEdge = Math.min(_v.z - B.minZ, B.maxZ - _v.z);
-    this.warn01 = THREE.MathUtils.clamp(1 - dEdge / 140, 0, 1);
+    // the race runs along 40th and 23rd, right by the border: only warn when close
+    const band = this.mode === 'endurance' ? 25 : 140;
+    this.warn01 = THREE.MathUtils.clamp(1 - dEdge / band, 0, 1);
     this.bounceCd -= dt;
     if (dEdge < 0 && this.bounceCd <= 0 && !this.crash.totaled) {
       this.bounceCd = 1.2;
@@ -428,7 +576,11 @@ export class Game {
     if (cp && !this.crash.totaled) {
       const dx = _v.x - cp.x;
       const dz = _v.z - cp.z;
-      if (dx * dx + dz * dz < 72) {
+      // race gates are wider: 12th Ave / the FDR are multi-lane
+      const r2 = this.mode === 'endurance' ? 16 * 16 : 72;
+      if (dx * dx + dz * dz < r2 && this.mode === 'endurance') {
+        this.enduranceGate();
+      } else if (dx * dx + dz * dz < r2) {
         this.cpIndex++;
         this.hud.setCheckpoints(this.cpIndex, this.cpTargets.length, this.mode === 'daily');
         if (this.cpIndex >= this.cpTargets.length && this.mode === 'daily') {
@@ -445,8 +597,29 @@ export class Game {
       }
     }
 
+    // race gas: on the racing line, back after a short cooldown so every lap has it
+    if (this.mode === 'endurance') {
+      for (const can of this.routeGas) {
+        if (can.cooldown > 0) {
+          can.cooldown -= dt;
+          if (can.cooldown <= 0) can.mesh.visible = true;
+          continue;
+        }
+        const dx = _v.x - can.pos.x;
+        const dz = _v.z - can.pos.z;
+        if (dx * dx + dz * dz < 7 * 7) {
+          this.fuel = Math.min(100, this.fuel + 45);
+          this.vehicle.fuelEmpty = this.fuel <= 0;
+          this.hud.popup('FUEL +45');
+          can.cooldown = 25;
+          can.mesh.visible = false;
+        }
+      }
+    }
+
     // gas pickups
     for (const can of this.gasCans) {
+      if (this.mode === 'endurance') break;
       const dx = _v.x - can.pos.x;
       const dz = _v.z - can.pos.z;
       if (dx * dx + dz * dz < 14) {
@@ -469,6 +642,10 @@ export class Game {
       can.mesh.rotation.y += dt * 2;
       can.mesh.position.y = can.pos.y + 0.9 + bob;
     }
+    for (const can of this.routeGas) {
+      can.mesh.rotation.y += dt * 2;
+      can.mesh.position.y = can.pos.y + 1.2 + bob;
+    }
 
     if (this.state === 'running') {
       const mph = mphSource.forwardSpeed * 2.237;
@@ -483,7 +660,8 @@ export class Game {
       this.hud.setCompass((Math.atan2(_v2.x, -_v2.z) * 180) / Math.PI);
       this.hud.setHealth(this.crash.health / 100);
       this.hud.setWarning(this.warn01 > 0 ? this.warn01 : null);
-      this.hud.setDailyTimer(this.mode === 'daily' ? this.sprintTime : null);
+      this.hud.setDailyTimer(this.mode === 'arcade' ? null : this.sprintTime,
+        this.mode === 'endurance' ? 'RACE' : 'DAILY');
     } else if (this.state === 'results') {
       this.resultsCountdown -= dt;
       this.hud.setResultsCountdown(Math.max(0, this.resultsCountdown));
