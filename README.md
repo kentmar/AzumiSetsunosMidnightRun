@@ -12,7 +12,7 @@ npm run dev        # → http://localhost:5173
 ```
 
 **Controls:** `W/↑` throttle · `S/↓` brake + reverse · `A D / ← →` steer ·
-`SPACE` handbrake (drift) · `R` flip rescue · `C` insert coin · `ENTER` start / continue ·
+`SPACE` handbrake (drift) · `R` flip rescue · `ENTER` drive / drive again ·
 `D` run today's Daily Route (attract screen; or click/tap the DAILY ROUTE panel) ·
 `P` tuning panel · `ESC` pause
 
@@ -30,7 +30,8 @@ npm run dev        # → http://localhost:5173
 | Sky / storm | [src/sky.ts](src/sky.ts) | Red-sunset dome shader, lightning flashes (lights streets + windows), rain streaks. Parameterised `SKY_STATES` (red storm = default/most common, clear violet dusk, supercell, teal pre-dawn fog) rotate daily by date; touch never exceeds its lighter rain budget. Preview with `NR.setSky('supercell')`, `NR.setSky()` restores today's. |
 | **Daily return** | [src/daily.ts](src/daily.ts) | One seeded Daily Route per local date (mulberry32 over an FNV hash of `YYYY-MM-DD`, same junction pool as the arcade sprint, legs 260–720 m) — identical for every player. First clear each day +3 credits; streak of consecutive cleared days, +1 credit at 3/7/14/30 (once per streak). Per-day top-5 + all-time best sprint on the results screen. `LeaderboardSource` is the async seam for a future server board (local only today, no network). localStorage: `nightrun-daily`, `nightrun-best-sprint`. |
 | Traffic | [src/traffic.ts](src/traffic.ts) | ~11 lane-following kinematic cars that stop at lights; convert to dynamic bodies and go flying when rammed. |
-| Game loop | [src/game.ts](src/game.ts) | Attract / credits / checkpoint sprint (+1 credit per set) / Daily Route run → results / fuel + gas pickups / bridge-boundary detonation. |
+| Game loop | [src/game.ts](src/game.ts) | Attract → free play / checkpoint sprint / Daily Route run → results / fuel + gas pickups / bridge-boundary detonation. A total plays the explosion cutscene (`crash.ts`), then the DMV sign-up screen; Drive again (free) unlocks after 1.5 s. |
+| **Credits** | [src/credits.ts](src/credits.ts) | Earned Credits (100 = $1 store discount): +2 per checkpoint set, +15 first Daily clear, streak bonuses 10/25/50/100, 200/day cap. **Provisional**: localStorage only, not redeemable until the server ledger + DMV ship (docs/PRD.md). |
 | HUD | [src/hud.ts](src/hud.ts) | Tactical amber/cyan: big MPH, fuel, integrity, credits, checkpoints, boundary warning, attract-screen daily panel (status, streak, tonight's sky), Daily Route clock + results screen. |
 | Bootstrap | [src/main.ts](src/main.ts) | 60 Hz fixed-step accumulator (slow-mo scales sim time), render interpolation, one-shot cubemap for wet-road/paint reflections. `window.NR` = debug handle. |
 

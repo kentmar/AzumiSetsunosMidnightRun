@@ -68,7 +68,7 @@ export class AudioSystem {
     return this.started;
   }
 
-  /** must be called from a user gesture (INSERT COIN / Enter / first tap) */
+  /** must be called from a user gesture (Enter / first tap) */
   start() {
     if (this.started) return;
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;

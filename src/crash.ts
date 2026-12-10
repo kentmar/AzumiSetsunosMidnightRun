@@ -48,6 +48,14 @@ export class CrashSystem {
   godMode = false;
   private crashCamT = 0;
 
+  // ---- total cutscene: the Supra blows up a beat after the hit ----
+  private explodeT = -1;
+  private boomT = -1;
+  private boomPos = new THREE.Vector3();
+  private fireball: THREE.Mesh;
+  private shockwave: THREE.Mesh;
+  private boomLight: THREE.PointLight;
+
   constructor(
     private world: RAPIER_API.World,
     private RAPIER: typeof RAPIER_API,
@@ -58,6 +66,92 @@ export class CrashSystem {
     private onTotaled: (reason: string) => void
   ) {
     vehicle.velocity(this.prevVel);
+    // wireframe fireball + ground shockwave, matching the hidden-line look
+    this.fireball = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1, 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xff7a2a, wireframe: true, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+    );
+    this.shockwave = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc070, transparent: true, opacity: 0, side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+    );
+    this.shockwave.rotation.x = -Math.PI / 2;
+    this.boomLight = new THREE.PointLight(0xff8a3a, 0, 90, 1.6);
+    this.fireball.visible = this.shockwave.visible = false;
+    scene.add(this.fireball, this.shockwave, this.boomLight);
+  }
+
+  /** cutscene length from the hit to the DMV screen (real seconds) */
+  static readonly CUTSCENE = 3.6;
+
+  private explode() {
+    this.vehicle.worldPosition(this.boomPos);
+    const p = this.boomPos;
+    _v.set(0, 1, 0);
+    this.particles.burstSparks(p, _v, 160, 22);
+    this.particles.burstSmoke(p, 60, 0.22);
+    this.onFlash(1);
+    this.onImpact?.(40);
+    this.shake = 2.2;
+    // throw whatever is still loose a second time, outward from the blast
+    for (const d of this.detached) {
+      const t = d.body.translation();
+      _v2.set(t.x - p.x, 0, t.z - p.z);
+      if (_v2.lengthSq() < 0.01) _v2.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+      _v2.normalize().multiplyScalar(6).setY(7);
+      const m = d.body.mass();
+      d.body.applyImpulse({ x: _v2.x * m, y: _v2.y * m, z: _v2.z * m }, true);
+    }
+    // the chassis hops on the blast
+    const m = TUNING.mass;
+    this.vehicle.body.applyImpulse({ x: 0, y: m * 4.5, z: 0 }, true);
+    this.vehicle.body.applyTorqueImpulse(
+      { x: (Math.random() - 0.5) * m * 2, y: 0, z: (Math.random() - 0.5) * m * 2 }, true
+    );
+    this.boomT = 0;
+    this.fireball.visible = this.shockwave.visible = true;
+  }
+
+  private updateBoom(dt: number) {
+    if (this.explodeT >= 0) {
+      this.explodeT -= dt;
+      if (this.explodeT < 0) this.explode();
+    }
+    if (this.boomT < 0) return;
+    this.boomT += dt;
+    const t = this.boomT;
+    const p = this.boomPos;
+    const f = Math.min(1, t / 0.9);
+    const ease = 1 - (1 - f) * (1 - f);
+    this.fireball.position.set(p.x, p.y + 1.2 + ease * 2, p.z);
+    this.fireball.scale.setScalar(0.5 + ease * 9);
+    this.fireball.rotation.y += dt * 1.4;
+    (this.fireball.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.95 * (1 - f));
+    const g = Math.min(1, t / 1.2);
+    this.shockwave.position.set(p.x, p.y + 0.25, p.z);
+    this.shockwave.scale.setScalar(1 + g * 26);
+    (this.shockwave.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 * (1 - g));
+    this.boomLight.position.set(p.x, p.y + 3, p.z);
+    this.boomLight.intensity = Math.max(0, 600 * (1 - t / 1.4));
+    // camera drifts back from the blast for the wide shot
+    if (this.crashCamActive) {
+      _v.copy(this.crashCamPos).sub(p).setY(0);
+      if (_v.lengthSq() > 0.01) this.crashCamPos.addScaledVector(_v.normalize(), dt * 5).y += dt * 1.6;
+    }
+    if (t > 1.6) this.clearBoom();
+  }
+
+  private clearBoom() {
+    this.boomT = -1;
+    this.explodeT = -1;
+    this.fireball.visible = this.shockwave.visible = false;
+    this.boomLight.intensity = 0;
   }
 
   /** call right after world.step(); dt = fixed step */
@@ -156,8 +250,9 @@ export class CrashSystem {
     this.slowmoT = TUNING.crashSlowmoTime;
     this.easeT = 0;
     this.timeScale = TUNING.crashSlowmo;
-    this.crashCamT = 1.9;
+    this.crashCamT = CrashSystem.CUTSCENE - 0.15;
     this.crashCamActive = true;
+    this.explodeT = 0.6;
     this.vehicle.worldPosition(_p);
     _v.copy(dirWorld).cross(_v2.set(0, 1, 0)).normalize();
     if (_v.lengthSq() < 0.1) _v.set(1, 0, 0);
@@ -168,7 +263,7 @@ export class CrashSystem {
       .add(_v2.set(0, 2.8, 0));
     this.shake = 1.6 * TUNING.crashShake;
 
-    this.resolveT = 2.1;
+    this.resolveT = CrashSystem.CUTSCENE;
     this.resolveReason = reason;
     this.particles.burstSmoke(_p, 26);
   }
@@ -345,6 +440,7 @@ export class CrashSystem {
   /** real (unscaled) dt */
   update(dt: number) {
     this.shake = Math.max(0, this.shake - dt * 2.2);
+    this.updateBoom(dt);
 
     if (this.slowmoT > 0) {
       this.slowmoT -= dt;
@@ -396,6 +492,8 @@ export class CrashSystem {
       this.scene.remove(d.mesh);
     }
     this.detached.length = 0;
+    this.clearBoom();
+    this.resolveT = -1;
     this.health = 100;
     this.totaled = false;
     this.timeScale = 1;

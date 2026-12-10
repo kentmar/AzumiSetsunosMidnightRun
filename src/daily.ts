@@ -5,9 +5,11 @@ import * as THREE from 'three';
 // per-day best + top-5 times, and an all-time best sprint. Everything persists
 // to localStorage behind try/catch — private windows just lose the history.
 
-/** credits for the first Daily Route clear of the day */
-export const DAILY_BONUS = 3;
-/** streak lengths that pay +1 extra credit, once each per streak */
+import { EARN } from './credits';
+
+/** Credits for the first Daily Route clear of the day */
+export const DAILY_BONUS = EARN.dailyFirstClear;
+/** streak lengths that pay a Credit bonus, once each per streak */
 export const STREAK_MILESTONES = [3, 7, 14, 30];
 export const DAILY_CHECKPOINTS = 6;
 
@@ -253,7 +255,7 @@ export class DailyStore implements LeaderboardSource {
       s.lastClear = dateKey;
       if (STREAK_MILESTONES.includes(s.streak) && !s.milestonesPaid.includes(s.streak)) {
         s.milestonesPaid.push(s.streak);
-        streakBonus = 1;
+        streakBonus = EARN.streak[s.streak] ?? 0;
       }
     }
     this.persist();

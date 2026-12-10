@@ -5,6 +5,7 @@ import { MAX_RPM, REDLINE_RPM } from './vehicle';
 import {
   DAILY_BONUS, STREAK_MILESTONES, formatTime, type DailyResult, type LeaderboardEntry,
 } from './daily';
+import { creditsToDollars } from './credits';
 
 /** everything the Daily Route results screen shows */
 export interface ResultsView extends DailyResult {
@@ -97,6 +98,11 @@ export class Hud {
   private gameOverEl: HTMLDivElement;
   private goReason: HTMLDivElement;
   private goPrompt: HTMLDivElement;
+  private goSub!: HTMLDivElement;
+  private goNote!: HTMLDivElement;
+  private driveBtn!: HTMLDivElement;
+  /** set by Game: DMV screen's Drive again */
+  onDriveAgain?: () => void;
   private fpsEl: HTMLDivElement;
   private odo!: HTMLDivElement;
   private cluster!: HTMLDivElement;
@@ -169,7 +175,7 @@ export class Hud {
     const tr = el(this.root, `position:absolute;right:34px;top:26px;
       display:flex;flex-direction:column;align-items:flex-end;gap:7px;`);
     const trTop = el(tr, `display:flex;align-items:center;gap:10px;`);
-    this.credits = el(trTop, `font-size:15px;letter-spacing:3px;padding:4px 12px;`, 'CREDITS 1');
+    this.credits = el(trTop, `font-size:15px;letter-spacing:3px;padding:4px 12px;`, '0 CR');
     brackets(this.credits, 'rgba(255,184,77,0.45)', 5);
     this.odo = el(trTop, `font-size:15px;letter-spacing:2px;padding:4px 12px;color:#fff;`, '0.0 MI');
     brackets(this.odo, 'rgba(255,255,255,0.35)', 5);
@@ -272,13 +278,44 @@ export class Hud {
     nextTag();
     setInterval(nextTag, 5000);
 
-    // ---- game over ----
+    // ---- totaled: DMV sign-up screen (shown after the explosion cutscene) ----
     this.gameOverEl = el(this.root, `position:absolute;inset:0;display:none;flex-direction:column;
-      align-items:center;justify-content:center;background:rgba(20,0,4,0.45);`);
-    this.goReason = el(this.gameOverEl, `font-size:64px;font-weight:900;letter-spacing:10px;color:${RED};
-      text-shadow:0 0 30px rgba(255,40,60,0.9);`, 'WRECKED');
-    el(this.gameOverEl, `font-size:26px;letter-spacing:8px;margin-top:20px;`, 'GAME OVER');
-    this.goPrompt = el(this.gameOverEl, `font-size:20px;letter-spacing:4px;margin-top:40px;color:${CYAN};text-align:center;line-height:2;`);
+      align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box;
+      background:radial-gradient(ellipse at center,rgba(30,2,6,0.82) 0%,rgba(4,1,3,0.94) 75%);`);
+    this.goReason = el(this.gameOverEl, `font-size:clamp(40px,8vw,72px);font-weight:900;letter-spacing:10px;color:${RED};
+      text-shadow:0 0 30px rgba(255,40,60,0.9);line-height:1;`, 'TOTALED');
+    this.goSub = el(this.gameOverEl, `font-size:12px;letter-spacing:6px;margin-top:12px;color:#fff;opacity:0.7;`, '');
+    const card = el(this.gameOverEl, `margin-top:30px;padding:22px 28px;max-width:520px;
+      background:rgba(6,4,10,0.6);text-transform:none;`);
+    brackets(card, 'rgba(255,184,77,0.6)', 9);
+    el(card, `font-size:11px;letter-spacing:6px;color:${CYAN};text-transform:uppercase;`,
+      'NYC PUBLIC LIBRARY &middot; DMV');
+    el(card, `font-size:22px;font-weight:800;letter-spacing:2px;margin-top:10px;color:#fff;line-height:1.35;`,
+      'Your Credits are at risk.<br/>Register at the DMV to keep them forever.');
+    this.goPrompt = el(card, `font-size:14px;letter-spacing:2px;margin-top:16px;color:${AMBER};line-height:1.9;`);
+    this.goNote = el(card, `font-size:11px;letter-spacing:1px;margin-top:10px;color:#fff;opacity:0.55;line-height:1.6;`, '');
+    const btns = el(this.gameOverEl, `display:flex;gap:14px;margin-top:26px;flex-wrap:wrap;justify-content:center;
+      pointer-events:auto;`);
+    const mkBtn = (label: string, primary: boolean) => {
+      const b = el(btns, `padding:13px 26px;font-size:16px;font-weight:800;letter-spacing:5px;cursor:pointer;
+        ${primary ? `color:#0a0508;background:${AMBER};box-shadow:0 0 26px rgba(255,150,40,0.55);`
+          : `color:${CYAN};border:1px solid rgba(88,230,255,0.6);`}transition:opacity 0.25s;`, label);
+      b.dataset.nrbtn = '1';
+      return b;
+    };
+    const dmv = mkBtn('GO TO THE DMV', true);
+    this.driveBtn = mkBtn('DRIVE AGAIN', false);
+    dmv.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      // the library desk + license ship with the backend (PRD phase 3)
+      this.goNote.innerHTML = 'The DMV desk at the NYC Public Library opens soon. Until then your Credits are held '
+        + '<b>on this device only</b> and can&rsquo;t be redeemed yet.';
+      this.goNote.style.opacity = '0.9';
+    });
+    this.driveBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.onDriveAgain?.();
+    });
 
     // ---- daily results ----
     this.resultsEl = el(this.root, `position:absolute;inset:0;display:none;flex-direction:column;
@@ -309,7 +346,7 @@ export class Hud {
     this.dailyArgs = [date, streak, best];
     const next = STREAK_MILESTONES.find((m) => m > streak);
     const status = best === null
-      ? `<span style="color:${RED}">NOT RUN</span> &middot; FIRST CLEAR +${DAILY_BONUS} CREDITS`
+      ? `<span style="color:${RED}">NOT RUN</span> &middot; FIRST CLEAR +${DAILY_BONUS} CR`
       : `<span style="color:${CYAN}">CLEARED</span> &middot; BEST ${formatTime(best)}`;
     const go = this.touchMode ? 'TAP HERE TO RUN IT' : 'PRESS D TO RUN IT';
     this.dailyBody.innerHTML = `
@@ -343,8 +380,8 @@ export class Hud {
     const tag = (on: boolean, text: string) =>
       on ? `<span style="color:${CYAN};font-size:14px;letter-spacing:4px;margin:0 8px;">${text}</span>` : '';
     const pays: string[] = [];
-    if (r.bonus) pays.push(`FIRST CLEAR +${r.bonus} CREDITS`);
-    if (r.streakBonus) pays.push(`${r.streak}-DAY STREAK +${r.streakBonus} CREDIT`);
+    if (r.bonus) pays.push(`FIRST CLEAR +${r.bonus} CR`);
+    if (r.streakBonus) pays.push(`${r.streak}-DAY STREAK +${r.streakBonus} CR`);
     if (!pays.length) pays.push('ALREADY CLEARED TODAY — TIME RECORDED');
     // highlight the run just finished in the personal top 5
     let marked = false;
@@ -535,9 +572,10 @@ export class Hud {
     }
   }
   setCredits(n: number) {
-    this.credits.textContent = `CREDITS ${n}`;
-    this.attractCreditLine.textContent =
-      n > 0 ? `${n} CREDIT${n > 1 ? 'S' : ''} READY` : 'NO CREDITS — PRESS C';
+    this.credits.textContent = `${n.toLocaleString()} CR`;
+    this.attractCreditLine.textContent = n > 0
+      ? `${n.toLocaleString()} CREDITS EARNED · ≈ ${creditsToDollars(n)} OFF · PROVISIONAL`
+      : 'EARN CREDITS TOWARD AZUMI SETSUNO MERCH';
   }
   setCheckpoints(k: number, n: number, daily = false) {
     this.checkpoints.textContent = `${daily ? 'DAILY CP' : 'CHECKPOINT'} ${k}/${n}`;
@@ -572,19 +610,25 @@ export class Hud {
     for (const e of this.playEls) e.style.visibility = v ? 'hidden' : '';
     document.body.classList.toggle('nr-attract', v);
   }
-  showGameOver(reason: string | null, credits: number, countdown: number) {
-    if (!reason) {
+  /** DMV screen after a total; null hides it */
+  showTotaled(v: { reason: string; runEarned: number; balance: number } | null) {
+    if (!v) {
       this.gameOverEl.style.display = 'none';
       return;
     }
     this.gameOverEl.style.display = 'flex';
-    this.goReason.textContent = reason;
-    const cont = this.touchMode ? 'TAP TO CONTINUE' : 'CONTINUE? PRESS ENTER';
-    const coin = this.touchMode ? 'TAP TO CONTINUE' : 'INSERT COIN [ C ]';
+    this.goReason.textContent = 'TOTALED';
+    this.goSub.textContent = v.reason === 'WRECKED' ? 'THE PROJECT CAR IS SCRAP' : v.reason;
     this.goPrompt.innerHTML =
-      credits > 0
-        ? `${cont} — 1 CREDIT<br/><span style="font-size:34px;">${Math.ceil(countdown)}</span>`
-        : `${coin}<br/><span style="font-size:34px;">${Math.ceil(countdown)}</span>`;
+      `THIS RUN &nbsp;<b style="color:#fff">+${v.runEarned} CR</b> &nbsp;&middot;&nbsp; `
+      + `BALANCE <b style="color:#fff">${v.balance.toLocaleString()} CR</b> (≈ ${creditsToDollars(v.balance)} off)`;
+    this.goNote.innerHTML = 'Guest Credits live only in this browser. Clear it, switch devices, or let it lapse and they&rsquo;re gone.';
+    this.goNote.style.opacity = '0.55';
+    this.setDriveAgainReady(false);
+  }
+  setDriveAgainReady(ready: boolean) {
+    this.driveBtn.style.opacity = ready ? '1' : '0.25';
+    this.driveBtn.style.pointerEvents = ready ? 'auto' : 'none';
   }
   setFps(fps: number) {
     this.fpsEl.textContent = `${fps.toFixed(0)} FPS`;

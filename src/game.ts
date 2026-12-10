@@ -10,9 +10,10 @@ import type { Input } from './input';
 import {
   DailyStore, buildDailyRoute, localDateKey, type LeaderboardSource,
 } from './daily';
+import { CreditWallet, EARN } from './credits';
 
-// Arcade shell: attract -> running -> game over -> continue-for-a-credit.
-// Owns credits, fuel, the checkpoint sprint, gas pickups, and the boundary.
+// Arcade shell: attract -> running -> totaled -> free respawn.
+// Owns the Credit wallet (earned, provisional), fuel, the checkpoint sprint, gas pickups, and the boundary.
 // A run is either the endless arcade sprint or today's seeded Daily Route
 // (D on the attract screen), which ends on a results screen.
 
@@ -20,6 +21,8 @@ export type GameState = 'attract' | 'running' | 'gameover' | 'results';
 export type RunMode = 'arcade' | 'daily';
 
 const CHECKPOINT_COUNT = 6;
+/** DMV screen: Drive again unlocks after this beat (intentional micro-friction) */
+const DRIVE_AGAIN_DELAY = 1.5;
 const SPAWN = CITY_SPAWN;
 
 const _v = new THREE.Vector3();
@@ -27,7 +30,10 @@ const _v2 = new THREE.Vector3();
 
 export class Game {
   state: GameState = 'attract';
-  credits = 1;
+  /** earned Credits (provisional until the server ledger ships) */
+  wallet = new CreditWallet();
+  /** Credits earned since the current run started */
+  runEarned = 0;
   fuel = 100;
   simTime = 0;
   /** set by main: snaps the chase camera behind the car after any teleport */
@@ -38,7 +44,8 @@ export class Game {
   private ring: THREE.Mesh;
   private beacon: THREE.Mesh;
   private gasCans: { mesh: THREE.Mesh; pos: THREE.Vector3 }[] = [];
-  private goCountdown = 0;
+  /** seconds the DMV screen has been up */
+  private goAge = 0;
   private goReason: string | null = null;
   private warn01 = 0;
   private bounceCd = 0;
@@ -107,20 +114,14 @@ export class Game {
     }
 
     input.onPress('Enter', () => {
-      if (this.state === 'attract' && this.credits > 0) this.start();
-      else if (this.state === 'gameover' && this.credits > 0) this.continueRun();
+      if (this.state === 'attract') this.start();
+      else if (this.state === 'gameover') this.driveAgain();
       else if (this.state === 'results') this.backToAttract();
     });
     input.onPress('KeyD', () => {
-      if (this.state !== 'attract') return;
-      if (this.credits > 0) this.start('daily');
-      else this.hud.popup('INSERT COIN [ C ]');
+      if (this.state === 'attract') this.start('daily');
     });
-    input.onPress('KeyC', () => {
-      this.credits++;
-      this.hud.setCredits(this.credits);
-      if (this.state === 'running') this.hud.popup('CREDIT +1');
-    });
+    this.hud.onDriveAgain = () => this.driveAgain();
     input.onPress('KeyR', () => {
       if (this.state !== 'running') return;
       // the surface rescue just nudges you upward, which strands you inside a
@@ -134,7 +135,7 @@ export class Game {
       } else this.vehicle.rescue();
     });
 
-    this.hud.setCredits(this.credits);
+    this.hud.setCredits(this.wallet.balance);
     this.refreshDaily();
     this.hud.showAttract(true);
     this.vehicle.reset(SPAWN, SPAWN_YAW);
@@ -147,7 +148,7 @@ export class Game {
   }
 
   private start(mode: RunMode = 'arcade') {
-    this.credits--;
+    this.runEarned = 0;
     this.fuel = 100;
     this.vehicle.fuelEmpty = false;
     this.sinking = 0;
@@ -165,15 +166,22 @@ export class Game {
     } else this.rollCheckpoints();
     this.state = 'running';
     this.hud.showAttract(false);
-    this.hud.showGameOver(null, 0, 0);
+    this.hud.showTotaled(null);
     this.hud.showResults(null);
-    this.hud.setCredits(this.credits);
+    this.hud.setCredits(this.wallet.balance);
     this.hud.popup(mode === 'daily' ? 'DAILY ROUTE — GO!' : 'GO!');
     this.onRespawn?.();
   }
 
+  /** DMV screen's Drive again: free respawn once the screen has been up a beat */
+  private driveAgain() {
+    if (this.state !== 'gameover' || this.goAge < DRIVE_AGAIN_DELAY) return;
+    this.continueRun();
+  }
+
+  /** free respawn; the penalty is losing the run in progress, never Credits */
   private continueRun() {
-    this.credits--;
+    this.runEarned = 0;
     this.fuel = 100;
     this.vehicle.fuelEmpty = false;
     this.sinking = 0;
@@ -188,9 +196,10 @@ export class Game {
     this.vehicle.reset(road.point, yaw);
     this.state = 'running';
     this.goReason = null;
-    this.hud.showGameOver(null, 0, 0);
-    this.hud.setCredits(this.credits);
-    this.hud.popup('CONTINUE');
+    this.hud.showTotaled(null);
+    // an arcade total costs the checkpoint set you were on
+    if (this.mode === 'arcade') this.rollCheckpoints();
+    this.hud.popup('BACK ON THE STREET');
     this.onRespawn?.();
   }
 
@@ -209,7 +218,23 @@ export class Game {
     if (this.state !== 'running') return;
     this.state = 'gameover';
     this.goReason = reason;
-    this.goCountdown = 9.9;
+    this.goAge = 0;
+    this.hud.setWarning(null);
+    this.hud.setDailyTimer(null);
+    this.hud.showTotaled({
+      reason,
+      runEarned: this.runEarned,
+      balance: this.wallet.balance,
+    });
+  }
+
+  /** pay Credits (capped per day) + HUD feedback; returns amount paid */
+  private pay(amount: number, label: string): number {
+    const paid = this.wallet.earn(amount);
+    this.runEarned += paid;
+    this.hud.setCredits(this.wallet.balance);
+    if (label) this.hud.popup(paid > 0 ? `${label} +${paid} CR` : `${label} — DAILY CAP REACHED`);
+    return paid;
   }
 
   /** junctions eligible for checkpoints (shared by arcade + Daily Route) */
@@ -242,9 +267,12 @@ export class Game {
   private finishDaily() {
     const date = this.runDate;
     const res = this.daily.completeDaily(date, this.sprintTime);
-    const pay = res.bonus + res.streakBonus;
-    this.credits += pay;
-    this.hud.setCredits(this.credits);
+    const paid = this.pay(res.bonus + res.streakBonus, '');
+    // the cap may have clipped it: show what actually landed
+    if (paid < res.bonus + res.streakBonus) {
+      res.streakBonus = Math.max(0, paid - res.bonus);
+      res.bonus = Math.min(res.bonus, paid);
+    }
     // sting only — the results screen is the visual, a popup would sit on it
     this.hud.onPopup?.('DAILY ROUTE COMPLETE');
     this.state = 'results';
@@ -274,7 +302,7 @@ export class Game {
     this.vehicle.body.setLinearDamping(0);
     this.crash.repair();
     this.vehicle.reset(SPAWN, SPAWN_YAW);
-    this.hud.showGameOver(null, 0, 0);
+    this.hud.showTotaled(null);
     this.hud.showResults(null);
     this.hud.setDailyTimer(null);
     this.refreshDaily();
@@ -408,9 +436,7 @@ export class Game {
           return;
         } else if (this.cpIndex >= this.cpTargets.length) {
           const record = this.daily.recordSprint(this.sprintTime);
-          this.credits++;
-          this.hud.setCredits(this.credits);
-          this.hud.popup(record ? 'BEST SPRINT — CREDIT +1' : 'RACE COMPLETE — CREDIT +1');
+          this.pay(EARN.sprintSet, record ? 'BEST SPRINT' : 'SET CLEARED');
           this.rollCheckpoints();
         } else {
           this.hud.popup('CHECKPOINT');
@@ -463,10 +489,8 @@ export class Game {
       this.hud.setResultsCountdown(Math.max(0, this.resultsCountdown));
       if (this.resultsCountdown <= 0) this.backToAttract();
     } else if (this.state === 'gameover') {
-      this.goCountdown -= dt;
-      this.hud.setWarning(null);
-      this.hud.showGameOver(this.goReason ?? 'WRECKED', this.credits, Math.max(0, this.goCountdown));
-      if (this.goCountdown <= 0) this.backToAttract();
+      this.goAge += dt;
+      this.hud.setDriveAgainReady(this.goAge >= DRIVE_AGAIN_DELAY);
     }
     this.hud.update(dt);
   }

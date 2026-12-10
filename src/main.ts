@@ -89,7 +89,6 @@ async function boot() {
       window.dispatchEvent(new KeyboardEvent('keydown', { code }));
       window.dispatchEvent(new KeyboardEvent('keyup', { code }));
     };
-    if (IS_TOUCH && game.credits === 0) key('KeyC');
     key('KeyD');
   };
 
@@ -100,11 +99,8 @@ async function boot() {
       window.dispatchEvent(new KeyboardEvent('keyup', { code }));
     };
     new TouchControls(input, () => {
-      // tap = coin + start on the attract / game-over screens
-      if (game.state !== 'running') {
-        key('KeyC');
-        setTimeout(() => key('Enter'), 90);
-      }
+      // tap = start on the attract screen (the DMV screen has its own buttons)
+      if (game.state === 'attract' || game.state === 'results') key('Enter');
     });
   }
 
@@ -133,12 +129,12 @@ async function boot() {
   // goes through a keypress or a tap, so we start it on the first one.
   const audio = new AudioSystem();
   const wakeAudio = () => audio.start();
-  for (const code of ['Enter', 'KeyC', 'KeyD', 'Space', 'KeyW', 'ArrowUp']) input.onPress(code, wakeAudio);
+  for (const code of ['Enter', 'KeyD', 'Space', 'KeyW', 'ArrowUp']) input.onPress(code, wakeAudio);
   addEventListener('pointerdown', wakeAudio, { once: false });
   crash.onImpact = (dv) => audio.impact(dv);
   hud.onPopup = (text) => {
     if (/CHECKPOINT/.test(text)) audio.blip(760, 0.11);
-    else if (/CREDIT|COMPLETE/.test(text)) audio.blip(1040, 0.2, 0.11);
+    else if (/ CR$|CREDIT|COMPLETE/.test(text)) audio.blip(1040, 0.2, 0.11);
   };
 
   const panel = new Panel(() => {
@@ -267,7 +263,7 @@ async function boot() {
     else setPaused(!paused);
   });
   // any intent-to-play key wakes the game (stray Escape shouldn't strand it)
-  for (const code of ['Enter', 'KeyW', 'ArrowUp', 'KeyC', 'Space']) {
+  for (const code of ['Enter', 'KeyW', 'ArrowUp', 'Space']) {
     input.onPress(code, () => {
       if (paused) setPaused(false);
       if (mapOpen) setMap(false);
