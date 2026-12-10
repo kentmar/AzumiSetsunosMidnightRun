@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 // Player car visuals. Two paths:
-//  - glTF template (three.js example Ferrari 458, model credit: vecarz) with
+//  - glTF template ('88 Toyota Supra Turbo A, public/models/supra.glb) with
 //    real wheel nodes reparented into steer/spin rigs, or
 //  - procedural greybox fallback when the model fails to load.
 // Detachable panels (hood/bumpers/doors) are simple color-matched boxes; on the
