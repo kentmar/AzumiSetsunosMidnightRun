@@ -24,6 +24,7 @@ import { Hud } from './hud';
 import { Panel } from './panel';
 import { Game } from './game';
 import { Minimap } from './minimap';
+import { Library } from './library';
 import { AudioSystem } from './audio';
 import { domainAllowed } from './guard';
 
@@ -55,6 +56,7 @@ async function boot() {
   const hud = new Hud();
   const sky = new Sky(scene, IS_TOUCH ? 0.45 : 1);
   const city = new City(scene, world, RAPIER);
+  const library = new Library(scene, world, RAPIER, elevationAt(80, -790));
   const particles = new Particles(scene);
   const vehicle = new PlayerVehicle(world, scene, RAPIER);
   const chase = new ChaseCamera(world, RAPIER);
@@ -79,8 +81,10 @@ async function boot() {
   const owner = new OwnerGate(game.wallet);
   const dmv = new DmvDesk(game.wallet, owner);
   hud.onDmv = () => dmv.open();
+  library.onEnter = () => dmv.open(); // the DMV desk is in Astor Hall
   void game.wallet.connect();
   const minimap = new Minimap(hud.root, IS_TOUCH);
+  minimap.dmv = library.gate.clone();
 
   // tonight's weather rotates with the local date (NR.setSky overrides)
   const applySky = (st: SkyState) => {
@@ -376,6 +380,7 @@ async function boot() {
     vehicle.syncVisuals(alpha);
     vehicle.emitEffects(particles);
     crash.syncDetached(alpha);
+    library.update(realDt, vehicle, crash, hud, game.state === 'running', () => chase.snap(vehicle));
     traffic.sync(alpha);
     particles.update(realDt * crash.timeScale);
 
@@ -444,7 +449,7 @@ async function boot() {
   // debug/inspection handle (dev only)
   // NR.setSky('supercell') previews a weather state; NR.setSky() restores today's
   (window as unknown as Record<string, unknown>).NR = {
-    game, vehicle, crash, chase, world, scene, traffic, parked, minimap, city, elevationAt, audio, RAPIER,
+    game, vehicle, crash, chase, world, scene, traffic, parked, minimap, city, library, elevationAt, audio, RAPIER,
     sky, daily: game.daily, skyStates: SKY_STATES.map((st) => st.id),
     setSky: (id?: string) => {
       const st = id ? SKY_STATES.find((x) => x.id === id) : dailySkyState(localDateKey());

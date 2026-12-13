@@ -216,6 +216,30 @@ export class Minimap {
     this.fullWrap.style.display = open ? 'flex' : 'none';
   }
 
+  /** DMV desk (NYC Public Library gate on Fifth Ave): always shown, edge-clamped */
+  dmv: THREE.Vector3 | null = null;
+
+  /** gold "DMV" badge centred at (x, y), glyph kept upright by counter-rotating */
+  private dmvBadge(ctx: CanvasRenderingContext2D, x: number, y: number, k: number, rot: number) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    const w = 30 * k, h = 15 * k;
+    ctx.fillStyle = '#ffc54d';
+    ctx.shadowColor = '#ffc54d';
+    ctx.shadowBlur = 10 * k;
+    ctx.beginPath();
+    ctx.roundRect(-w / 2, -h / 2, w, h, 3 * k);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#1a1206';
+    ctx.font = `700 ${10 * k}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('DMV', 0, 0.5 * k);
+    ctx.restore();
+  }
+
   /** draw the whole-city map (north-up) with live markers; call while open */
   renderFull(
     pos: THREE.Vector3,
@@ -260,6 +284,10 @@ export class Minimap {
     for (const g of gas) dot(g, '#3dff8e', 5);
     if (checkpoint) {
       dot(checkpoint, '#41a8ff', 8 + Math.sin(performance.now() * 0.006) * 2.5);
+    }
+    if (this.dmv) {
+      const [dx, dy] = toPx(this.dmv.x, this.dmv.z);
+      this.dmvBadge(ctx, dx, dy, 1.3, 0);
     }
 
     // player arrow, rotated to heading (north-up map; north = -z)
@@ -354,6 +382,12 @@ export class Minimap {
     if (checkpoint) {
       const pulse = 4.5 + Math.sin(performance.now() * 0.006) * 1.5;
       mark(checkpoint, '#41a8ff', pulse, true);
+    }
+    if (this.dmv) {
+      let mx = (this.dmv.x - pos.x) * pxPerM, my = (this.dmv.z - pos.z) * pxPerM;
+      const d = Math.hypot(mx, my), lim = c - 20 * this.dpr;
+      if (d > lim) { mx = (mx / d) * lim; my = (my / d) * lim; }
+      this.dmvBadge(ctx, mx, my, this.dpr, yaw);
     }
 
     // compass N: rides the map's north edge, glyph kept upright
