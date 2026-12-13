@@ -4,11 +4,13 @@ import { G_ALL, G_BUILDING, G_GROUND, G_TRAFFIC, G_CHASSIS, G_PART, groups } fro
 import type { PlayerVehicle } from './vehicle';
 import type { CrashSystem } from './crash';
 import type { Hud } from './hud';
+import { NYPL, POCKET, BORDER, elevationAt } from './city';
 
 // New York Public Library — Stephen A. Schwarzman Building (Carrère & Hastings, 1911),
-// as a drivable interior. The real building sits on Fifth Ave between 40th and 42nd,
-// just past the map's north edge, so a light gate on Fifth Ave at 40th St warps the
-// car into this interior, built on its own floor high above the city.
+// as a drivable building on its real block: the west side of Fifth Ave between 40th
+// and 42nd (the map border opens a pocket around it). Drive up Fifth, turn in through
+// the porch between the lions, and the DMV license desk waits in the Rose Main
+// Reading Room.
 //
 // Plan (local metres; +x = east = Fifth Ave front, -z = north = 42nd St):
 // perimeter ranges around two light courts, split by a central hall (Astor Hall →
@@ -16,14 +18,15 @@ import type { Hud } from './hud';
 // The real building stacks these rooms on several floors; here they share one level.
 // Layout follows the building's published room arrangement; sizes are approximate.
 
-const ORIGIN = new THREE.Vector3(84, 400, -600);
-const HX = 38;   // half depth (east-west)
-const HZ = 54;   // half length (north-south)
+const ORIGIN = new THREE.Vector3(NYPL.cx, 0, NYPL.cz); // y = floor, set in the constructor
+const HX = NYPL.hx;   // half depth (east-west)
+const HZ = NYPL.hz;   // half length (north-south)
 const H = 14;    // ceiling
 const DOOR = 7;  // half width of the Fifth Ave entrance
 const COURT_X0 = -20, COURT_X1 = 18, COURT_Z0 = 10, COURT_Z1 = 46;
-/** city gate: Fifth Ave just below 40th St, heading uptown into it */
-const GATE = new THREE.Vector3(80, 0, -790);
+/** DMV desk: against the west wall of the Rose Main Reading Room (local) */
+const DESK = { x: -36.2, z: 0 };
+const DESK_ZONE = new THREE.Vector3(-31, 0, 0);
 
 const GOLD = 0xd9b26a;
 const MARBLE = 0xe9dfc8;
@@ -53,16 +56,19 @@ function rng(seed: number) {
 
 export class Library {
   readonly origin = ORIGIN;
-  readonly gate = GATE;
-  /** fired when the car comes in through the Fifth Ave gate (opens the DMV desk) */
-  onEnter?: () => void;
+  /** world position of the DMV desk (minimap badge + directions) */
+  readonly desk = new THREE.Vector3();
+  /** fired when the car pulls up to the DMV desk (opens the sign-up screen) */
+  onDesk?: () => void;
   private group = new THREE.Group();
-  private gateMesh: THREE.Group;
+  private deskArmed = true;
+  private wasInside = false;
+  private deskPad!: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  private beam!: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   private props: Prop[] = [];
   private books: Set<number> = new Set();
   private knocked = 0;
   private cd = 0;
-  private gateRing: THREE.Mesh<THREE.CircleGeometry, THREE.MeshBasicMaterial>;
   // lap race around the ring corridor
   private lapGates: THREE.Vector3[] = [];
   private lapMarker: THREE.Mesh;
@@ -72,7 +78,13 @@ export class Library {
   private best = Number(localStorage.getItem('nightrun-nypl-best') || 0);
   private time = 0;
 
-  constructor(scene: THREE.Scene, private world: RAPIER_API.World, private R: typeof RAPIER_API, gateY: number) {
+  constructor(scene: THREE.Scene, private world: RAPIER_API.World, private R: typeof RAPIER_API) {
+    // floor sits just above the highest ground under the building
+    let top = -Infinity;
+    for (let x = -HX; x <= HX + 12; x += 4) for (let z = -HZ; z <= HZ; z += 4)
+      top = Math.max(top, elevationAt(ORIGIN.x + x, ORIGIN.z + z));
+    ORIGIN.y = top + 0.08;
+    this.desk.set(ORIGIN.x + DESK_ZONE.x, ORIGIN.y, ORIGIN.z + DESK_ZONE.z);
     this.group.position.copy(ORIGIN);
     scene.add(this.group);
     this.buildShell();
@@ -88,31 +100,27 @@ export class Library {
       this.lapGates.push(new THREE.Vector3(x, 0, z));
     this.placeMarker();
 
-    // the light gate on Fifth Ave
-    this.gateMesh = new THREE.Group();
-    this.gateMesh.position.set(GATE.x, gateY, GATE.z);
-    const arch = new THREE.Mesh(
-      new THREE.TorusGeometry(7, 0.35, 8, 40, Math.PI),
-      new THREE.MeshBasicMaterial({ color: GOLD })
-    );
-    this.gateMesh.add(arch);
-    this.gateRing = new THREE.Mesh(
-      new THREE.CircleGeometry(6.6, 40, 0, Math.PI),
-      new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false })
-    );
-    this.gateMesh.add(this.gateRing);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(12, 2.4),
-      new THREE.MeshBasicMaterial({ map: this.label('NEW YORK PUBLIC LIBRARY', 1024, 200, 64), transparent: true, side: THREE.DoubleSide })
-    );
-    sign.position.y = 9;
-    this.gateMesh.add(sign);
-    scene.add(this.gateMesh);
+    this.buildFacade();
+    this.buildDesk();
+    this.buildPocketWalls();
+  }
+
+  /** close the Fifth Ave frontage past 40th St (north + east sides of the pocket) */
+  private buildPocketWalls() {
+    const lx = (x: number) => x - ORIGIN.x, lz = (z: number) => z - ORIGIN.z;
+    const x0 = -HX - 1, x1 = lx(POCKET.x1), zN = lz(POCKET.z0 + 1), zS = lz(BORDER.minZ - 1);
+    const Hw = 18;
+    // north cap: building corner across Fifth Ave to the east cap
+    this.solid((x0 + x1) / 2, Hw / 2 - 3, zN, x1 - x0, Hw, 1, 0xff3a4a, 0x08040a);
+    this.fixed((x0 + x1) / 2, Hw / 2 - 3, zN, (x1 - x0) / 2, Hw / 2, 0.5);
+    // east cap: from the border line up to the north cap
+    this.solid(x1, Hw / 2 - 3, (zN + zS) / 2, 1, Hw, zS - zN, 0xff3a4a, 0x08040a);
+    this.fixed(x1, Hw / 2 - 3, (zN + zS) / 2, 0.5, Hw / 2, (zS - zN) / 2);
   }
 
   /** true while the car is inside the building */
   contains(p: THREE.Vector3) {
-    return Math.abs(p.x - ORIGIN.x) < HX + 13 && Math.abs(p.z - ORIGIN.z) < HZ + 2 && Math.abs(p.y - ORIGIN.y) < 30;
+    return p.x - ORIGIN.x > -HX - 1 && p.x - ORIGIN.x < HX + 1 && Math.abs(p.z - ORIGIN.z) < HZ + 1 && Math.abs(p.y - ORIGIN.y) < 20;
   }
 
   // ---------- construction ----------
@@ -147,6 +155,8 @@ export class Library {
     floor.position.x = 6;
     this.group.add(floor);
     this.fixed(6, -0.5, 0, HX + 6, 0.5, HZ, G_GROUND);
+    // terrace + plinth skirt down to the street (hides the gap on sloped ground)
+    this.solid(6, -2, 0, HX * 2 + 12, 3.9, HZ * 2, MARBLE, 0x15100b);
 
     // ceiling (dark coffers; the reading room gets its own painted sky below)
     const ceil = new THREE.Mesh(
@@ -168,10 +178,19 @@ export class Library {
     const eastLen = HZ - DOOR;
     this.wall(HX + T / 2, -(DOOR + eastLen / 2), T, eastLen);
     this.wall(HX + T / 2, DOOR + eastLen / 2, T, eastLen);
-    // entrance porch walls lead out to the exit gate
-    this.wall(HX + 6, -DOOR - T / 2, 12, T);
-    this.wall(HX + 6, DOOR + T / 2, 12, T);
-    this.wall(HX + 12 + T / 2, 0, T, DOOR * 2);
+    // entrance terrace: low balustrades flank the drive in from Fifth Ave
+    for (const sz of [-1, 1]) {
+      this.solid(HX + 6, 0.6, sz * (DOOR + T / 2), 12, 1.2, T, MARBLE);
+      this.fixed(HX + 6, 0.6, sz * (DOOR + T / 2), 6, 0.6, T / 2);
+    }
+    // ramp from the Fifth Ave sidewalk up to the terrace
+    const roadY = elevationAt(ORIGIN.x + HX + 15, ORIGIN.z) - ORIGIN.y;
+    const L = 6, ang = Math.atan2(roadY, L);
+    const rb = this.world.createRigidBody(this.R.RigidBodyDesc.fixed()
+      .setTranslation(ORIGIN.x + HX + 12 + L / 2, ORIGIN.y + roadY / 2 - 0.25, ORIGIN.z)
+      .setRotation({ x: 0, y: 0, z: Math.sin(ang / 2), w: Math.cos(ang / 2) }));
+    this.world.createCollider(this.R.ColliderDesc.cuboid(L / 2 + 0.3, 0.25, DOOR + 4).setFriction(1), rb)
+      .setCollisionGroups(groups(G_GROUND, G_ALL));
 
     // the two light courts: solid blocks the corridors wrap around
     for (const sz of [-1, 1]) {
@@ -442,32 +461,28 @@ export class Library {
     this.lapMarker.rotation.set(0, Math.atan2(n.x - g.x, n.z - g.z), 0);
   }
 
-  update(dt: number, vehicle: PlayerVehicle, crash: CrashSystem, hud: Hud, running: boolean, onWarp: () => void) {
+  update(dt: number, vehicle: PlayerVehicle, crash: CrashSystem, hud: Hud, running: boolean) {
     this.time += dt;
     this.syncProps();
-    this.gateRing.material.opacity = 0.2 + Math.sin(this.time * 3) * 0.08;
     this.lapMarker.rotation.z += dt;
-    this.cd -= dt;
+    this.deskPad.material.opacity = 0.45 + Math.sin(this.time * 4) * 0.25;
+    this.beam.material.opacity = 0.16 + Math.sin(this.time * 2) * 0.05;
     vehicle.worldPosition(_v);
     const inside = this.contains(_v);
 
-    if (running && this.cd <= 0 && !crash.totaled) {
-      const gx = _v.x - this.gateMesh.position.x, gz = _v.z - this.gateMesh.position.z;
-      if (!inside && gx * gx + gz * gz < 7 * 7) {
-        // in through the Fifth Ave doors, heading west toward the reading room
-        this.warp(vehicle, crash, ORIGIN.x + HX + 4, ORIGIN.y, ORIGIN.z, -Math.PI / 2);
-        hud.popup('NEW YORK PUBLIC LIBRARY — ASTOR HALL');
-        hud.flash(0.8);
-        this.lapIdx = 0; this.lapOn = false; this.placeMarker();
-        onWarp();
-        this.onEnter?.();
-      } else if (inside && _v.x - ORIGIN.x > HX + 8) {
-        // back out onto Fifth Ave, heading downtown
-        this.warp(vehicle, crash, this.gateMesh.position.x, this.gateMesh.position.y, this.gateMesh.position.z + 14, 0);
-        hud.popup('FIFTH AVENUE');
-        hud.flash(0.6);
-        onWarp();
-      }
+    if (running && inside && !this.wasInside) {
+      hud.popup('NEW YORK PUBLIC LIBRARY — DMV DESK IN THE ROSE MAIN READING ROOM');
+      this.lapIdx = 0; this.lapOn = false; this.placeMarker();
+    }
+    this.wasInside = inside;
+
+    // pull up to the desk (slowly) to open the DMV
+    const dd = Math.hypot(_v.x - this.desk.x, _v.z - this.desk.z);
+    if (dd > 10) this.deskArmed = true;
+    if (running && inside && this.deskArmed && dd < 5 && vehicle.speed < 8 && !crash.totaled) {
+      this.deskArmed = false;
+      hud.popup('DMV — LICENSE DESK');
+      this.onDesk?.();
     }
 
     if (inside && running) {
@@ -500,11 +515,104 @@ export class Library {
     }
   }
 
-  private warp(vehicle: PlayerVehicle, crash: CrashSystem, x: number, y: number, z: number, yaw: number) {
-    const speed = Math.max(8, vehicle.speed * 0.7);
-    vehicle.reset(_v.set(x, y, z), yaw);
-    vehicle.body.setLinvel({ x: Math.sin(yaw) * speed, y: 0, z: Math.cos(yaw) * speed }, true);
-    crash.resync(0.6);
-    this.cd = 3;
+  // ---------- exterior + DMV desk ----------
+
+  /** Beaux-Arts front on Fifth Ave: attic, portico arches, columns, lions, name frieze */
+  private buildFacade() {
+    const X = HX + 0.35; // outer face of the east wall
+    // attic band + cornice around the whole building
+    const AT = 5;
+    for (const [x, z, w, d] of [[0, -HZ - 0.3, HX * 2 + 0.6, 0.6], [0, HZ + 0.3, HX * 2 + 0.6, 0.6], [-HX - 0.3, 0, 0.6, HZ * 2], [HX + 0.3, 0, 0.6, HZ * 2]] as const)
+      this.solid(x, H + AT / 2, z, w, AT, d, MARBLE, 0x15100b);
+    this.solid(0, H + AT + 0.3, 0, HX * 2 + 2, 0.6, HZ * 2 + 2, GOLD, 0x1c150d);
+    // portico: three tall arches (the middle one is the way in) + paired columns
+    for (const z of [-11, 0, 11]) {
+      const r = 3.6, top = 9;
+      const pts: number[] = [];
+      const P = (u: number, y: number) => pts.push(X + 0.05, y, z + u);
+      P(-r, 0); P(-r, top); P(r, 0); P(r, top);
+      for (let k = 0; k < 16; k++) {
+        const a0 = Math.PI * k / 16, a1 = Math.PI * (k + 1) / 16;
+        P(-r * Math.cos(a0), top + r * Math.sin(a0)); P(-r * Math.cos(a1), top + r * Math.sin(a1));
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      this.group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xfff0c8 })));
+    }
+    for (const z of [-17, -15.5, -6, -4.5, 4.5, 6, 15.5, 17]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.6, H, 12), new THREE.MeshBasicMaterial({ color: 0x1a140d }));
+      col.position.set(X + 1.2, H / 2, z);
+      col.add(new THREE.LineSegments(new THREE.EdgesGeometry(col.geometry, 30), new THREE.LineBasicMaterial({ color: MARBLE })));
+      this.group.add(col);
+      const b = this.world.createRigidBody(this.R.RigidBodyDesc.fixed().setTranslation(ORIGIN.x + X + 1.2, ORIGIN.y + H / 2, ORIGIN.z + z));
+      this.world.createCollider(this.R.ColliderDesc.cylinder(H / 2, 0.6), b).setCollisionGroups(groups(G_BUILDING, G_ALL));
+    }
+    // name frieze, facing Fifth Ave
+    const frieze = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 3),
+      new THREE.MeshBasicMaterial({ map: this.label('THE NEW YORK PUBLIC LIBRARY', 2048, 154, 96), transparent: true })
+    );
+    frieze.position.set(X + 0.7, H + 2.5, 0); frieze.rotation.y = Math.PI / 2;
+    this.group.add(frieze);
+    // DMV banner between the middle columns
+    const banner = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.5, 2.2),
+      new THREE.MeshBasicMaterial({ map: this.badgeTex('DMV · LICENSE DESK INSIDE'), transparent: true, side: THREE.DoubleSide })
+    );
+    banner.position.set(X + 1.3, H - 1.4, 0); banner.rotation.y = Math.PI / 2;
+    this.group.add(banner);
+    // Patience and Fortitude on their plinths at the foot of the terrace
+    for (const sz of [-1, 1]) {
+      const z = sz * (DOOR + 3.5), x = HX + 9;
+      this.solid(x, 1, z, 4.6, 2, 2.2, MARBLE, 0x2a2219);
+      this.fixed(x, 1, z, 2.3, 1, 1.1);
+      const lion = new THREE.Group();
+      lion.position.set(x, 2, z);
+      const body = this.solid(0, 0, 0, 3.2, 1.1, 1.2, GOLD, 0x3a2a14); lion.add(body); body.position.set(0, 0.6, 0);
+      const head = this.solid(0, 0, 0, 1.1, 1.3, 1.3, GOLD, 0x3a2a14); lion.add(head); head.position.set(1.5, 1.3, 0);
+      this.group.add(lion);
+    }
+    // gold beacon over the entrance so it reads from down Fifth Ave
+    this.beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.2, 2.2, 140, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.18, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+    );
+    this.beam.position.set(HX + 4, 70, 0);
+    this.group.add(this.beam);
+  }
+
+  private badgeTex(text: string) {
+    return canvasTex(1024, 300, (g) => {
+      g.fillStyle = '#ffc54d'; g.beginPath(); g.roundRect(8, 8, 1008, 284, 36); g.fill();
+      g.fillStyle = '#1a1206'; g.font = '800 92px sans-serif';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(text, 512, 154, 960);
+    });
+  }
+
+  /** the license desk: a counter in the Rose Main Reading Room with a glowing stop pad */
+  private buildDesk() {
+    this.solid(DESK.x, 0.55, DESK.z, 1.2, 1.1, 3.8, GOLD, 0x3a2410);
+    this.fixed(DESK.x, 0.55, DESK.z, 0.6, 0.55, 1.9);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(6, 1.75),
+      new THREE.MeshBasicMaterial({ map: this.badgeTex('DMV · LICENSE DESK'), transparent: true })
+    );
+    sign.position.set(-HX + 0.5, 4.2, 0); sign.rotation.y = Math.PI / 2;
+    this.group.add(sign);
+    this.deskPad = new THREE.Mesh(
+      new THREE.RingGeometry(3.2, 4.2, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffc54d, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.deskPad.rotation.x = -Math.PI / 2;
+    this.deskPad.position.set(DESK_ZONE.x, 0.04, DESK_ZONE.z);
+    this.group.add(this.deskPad);
+    const stop = new THREE.Mesh(
+      new THREE.PlaneGeometry(5, 1.4),
+      new THREE.MeshBasicMaterial({ map: this.label('PULL UP · SIGN UP', 1024, 288, 120), transparent: true, depthWrite: false })
+    );
+    stop.rotation.x = -Math.PI / 2; stop.rotation.z = -Math.PI / 2;
+    stop.position.set(DESK_ZONE.x, 0.05, DESK_ZONE.z);
+    this.group.add(stop);
   }
 }

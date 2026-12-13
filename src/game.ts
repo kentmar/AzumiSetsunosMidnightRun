@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TUNING } from './tuning';
 import {
-  BORDER, SPAWN as CITY_SPAWN, SPAWN_YAW, nearestEdgePoint, elevationAt, type City,
+  BORDER, inPocket, SPAWN as CITY_SPAWN, SPAWN_YAW, nearestEdgePoint, elevationAt, type City,
 } from './city';
 import type { PlayerVehicle } from './vehicle';
 import type { CrashSystem } from './crash';
@@ -14,7 +14,7 @@ import { CreditWallet, EARN, type EarnKind } from './credits';
 import { api } from './api';
 import {
   buildEnduranceRoute, ENDURANCE_LAPS, ENDURANCE_LAP_CREDITS, ENDURANCE_FINISH_CREDITS,
-  type EnduranceRoute,
+  type EnduranceRoute, routeTo,
 } from './endurance';
 
 // Arcade shell: attract -> running -> totaled -> free respawn.
@@ -60,6 +60,11 @@ export class Game {
   private gasCans: { mesh: THREE.Mesh; pos: THREE.Vector3 }[] = [];
   /** seconds the DMV screen has been up */
   private goAge = 0;
+  /** DMV desk (set by main) + live directions to it */
+  dmvTarget: THREE.Vector3 | null = null;
+  navLine: THREE.Vector3[] | null = null;
+  private navT = 0;
+  private navOn = false;
   private goReason: string | null = null;
   private warn01 = 0;
   private bounceCd = 0;
@@ -152,6 +157,7 @@ export class Game {
       if (this.state === 'attract') this.start('endurance');
     };
     this.hud.onDriveAgain = () => this.driveAgain();
+    this.hud.onGoDmv = () => this.goToDmv();
     input.onPress('KeyR', () => {
       if (this.state !== 'running') return;
       // the surface rescue just nudges you upward, which strands you inside a
@@ -262,8 +268,33 @@ export class Game {
 
   /** DMV screen's Drive again: free respawn once the screen has been up a beat */
   private driveAgain() {
-    if (this.state !== 'gameover' || this.goAge < DRIVE_AGAIN_DELAY) return;
+    if (this.state !== 'gameover') return;
     this.continueRun();
+  }
+
+  /** totaled screen's Go to the DMV: back on the street with a route to the library */
+  goToDmv() {
+    if (this.state === 'gameover') this.continueRun();
+    if (!this.dmvTarget) return;
+    this.navOn = true;
+    this.navT = 0;
+    this.updateNav(0);
+    this.hud.popup('ROUTE SET — DMV AT THE PUBLIC LIBRARY, 5TH AVE & 41ST');
+  }
+
+  /** reached the desk: directions done */
+  arrivedAtDmv() {
+    this.navOn = false;
+    this.navLine = null;
+  }
+
+  private updateNav(dt: number) {
+    if (!this.navOn || !this.dmvTarget) return;
+    this.navT -= dt;
+    if (this.navT > 0) return;
+    this.navT = 1.5; // re-route as the car moves
+    this.vehicle.worldPosition(_v);
+    this.navLine = routeTo(_v, this.dmvTarget!);
   }
 
   /** free respawn; the penalty is losing the run in progress, never Credits */
@@ -553,7 +584,8 @@ export class Game {
 
     // north/south mirror perimeter (east/west is the river — handled below)
     const B = BORDER;
-    const dEdge = Math.min(_v.z - B.minZ, B.maxZ - _v.z);
+    // the library pocket past 40th St is open: no mirror there
+    const dEdge = inPocket(_v.x, Math.min(_v.z, B.minZ)) ? B.maxZ - _v.z : Math.min(_v.z - B.minZ, B.maxZ - _v.z);
     // the race runs along 40th and 23rd, right by the border: only warn when close
     const band = this.mode === 'endurance' ? 25 : 140;
     this.warn01 = THREE.MathUtils.clamp(1 - dEdge / band, 0, 1);
@@ -690,6 +722,7 @@ export class Game {
 
   /** real-time (unscaled) per-frame update */
   update(dt: number, mphSource: PlayerVehicle) {
+    if (this.state === 'running') this.updateNav(dt);
     // spinny bits
     this.ring.rotation.y += dt * 0.5;
     const bob = Math.sin(performance.now() * 0.004) * 0.15;

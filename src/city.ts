@@ -65,6 +65,26 @@ export const BORDER = {
   maxZ: SOUTH_Z,
 };
 
+/** NYPL Schwarzman Building: real spot on the west side of Fifth Ave between
+ *  40th and 42nd. It straddles the north border, so the border gets a pocket
+ *  (the library block + the Fifth Ave frontage) the car can drive into. */
+export const NYPL = { cx: 86, cz: -872, hx: 38, hz: 54, porch: 12 };
+export const POCKET = { x0: NYPL.cx - NYPL.hx, x1: 164, z0: NYPL.cz - NYPL.hz - 6 };
+/** past the north line but inside the library pocket (allowed) */
+export function inPocket(x: number, z: number) {
+  return x > POCKET.x0 && x < POCKET.x1 && z > POCKET.z0 && z < BORDER.minZ + 2;
+}
+/** footprint (plus porch and frontage) that no city building may overlap */
+function hitsNypl(x0: number, x1: number, z0: number, z1: number) {
+  const a = x1 > NYPL.cx - NYPL.hx - 2 && x0 < NYPL.cx + NYPL.hx + NYPL.porch + 1 && z1 > NYPL.cz - NYPL.hz - 2 && z0 < NYPL.cz + NYPL.hz + 2;
+  const b = x1 > POCKET.x0 && x0 < POCKET.x1 && z1 > POCKET.z0 - 4 && z0 < BORDER.minZ;
+  return a || b;
+}
+const bboxHitsNypl = (pts: [number, number][]) => {
+  const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+  return hitsNypl(Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs));
+};
+
 /** river surface height: above the (flat) driving plane, so crossing the
  *  seawall visually puts the car UNDER the water */
 export const WATER_Y = 2.6 * TERRAIN_GAIN;
@@ -980,6 +1000,7 @@ export class City {
           const t = (at - az) / (bz - az || 1);
           const x = ax + (bx - ax) * t;
           if (x < BORDER.minX + 25 || x > BORDER.maxX - 25) continue;
+          if (at < 0 && x > POCKET.x0 && x < POCKET.x1) continue; // open into the library pocket
           if (spots.some((s) => Math.abs(s.x - x) < 16 && Math.abs(s.z - at) < 90)) continue;
           spots.push({ x, z: at + (at > 0 ? -6 : 6), w: e.w + 24 });
         }
@@ -1036,6 +1057,8 @@ export class City {
         let x = BORDER.minX + 50;
         while (x < BORDER.maxX - 50) {
           const w = rand(26, 52);
+          const bz = zc, bd = 70;
+          if (side < 0 && hitsNypl(x - 30, x + w + 30, bz - bd, bz + bd)) { x += w + rand(24, 52); continue; }
           boxes.push({ x: x + w / 2, z: zc + rand(-22, 22), w, d: rand(32, 66), h: rand(16, 62) + row * 20, row, side });
           x += w + rand(24, 52);
         }
@@ -1554,7 +1577,7 @@ export class City {
       this.buildingList = [
         ...(DATA.buildings as { pts: [number, number][]; h: number; s: number; name?: string }[]),
         ...this.northInfill(),
-      ];
+      ].filter((b) => !bboxHitsNypl(b.pts)); // the library stands here
     }
     return this.buildingList;
   }

@@ -110,6 +110,8 @@ export class Hud {
   /** set by main: open the DMV desk */
   onDmv?: () => void;
   private driveBtn!: HTMLDivElement;
+  /** set by Game: totaled screen's Go to the DMV (respawn + route to the library) */
+  onGoDmv?: () => void;
   /** set by Game: DMV screen's Drive again */
   onDriveAgain?: () => void;
   private fpsEl: HTMLDivElement;
@@ -245,8 +247,6 @@ export class Hud {
     el(left, `font-size:12px;letter-spacing:10px;color:${CYAN};margin-bottom:8px;`, 'AZUMI SETSUNO PRESENTS');
     el(left, `font-size:clamp(44px,8vw,88px);font-weight:900;letter-spacing:8px;line-height:0.95;color:${AMBER};
       text-shadow:0 0 30px rgba(255,90,40,0.85),0 0 70px rgba(255,40,40,0.45);`, 'NIGHT RUN');
-    el(left, `font-size:clamp(18px,2.6vw,28px);font-weight:700;letter-spacing:22px;color:${RED};
-      text-shadow:0 0 18px rgba(255,60,60,0.8);margin-top:6px;`, 'N Y C');
     this.taglineEl = el(left, `font-size:14px;letter-spacing:3px;color:#fff;opacity:0.85;margin-top:18px;
       line-height:1.6;min-height:22px;transition:opacity 0.5s;text-transform:none;`, '');
     this.taglineEl.classList.add('nr-wide');
@@ -342,7 +342,7 @@ export class Hud {
     this.driveBtn = mkBtn('DRIVE AGAIN', false);
     dmv.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      this.onDmv?.();
+      this.onGoDmv?.();
     });
     this.driveBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -795,9 +795,10 @@ export class Hud {
     this.goNote.style.opacity = '0.55';
     this.setDriveAgainReady(false);
   }
-  setDriveAgainReady(ready: boolean) {
-    this.driveBtn.style.opacity = ready ? '1' : '0.25';
-    this.driveBtn.style.pointerEvents = ready ? 'auto' : 'none';
+  /** Drive again is always available: a total never locks anyone out */
+  setDriveAgainReady(_ready: boolean) {
+    this.driveBtn.style.opacity = '1';
+    this.driveBtn.style.pointerEvents = 'auto';
   }
   setFps(fps: number) {
     this.fpsEl.textContent = `${fps.toFixed(0)} FPS`;

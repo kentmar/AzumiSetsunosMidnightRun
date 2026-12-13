@@ -56,7 +56,7 @@ async function boot() {
   const hud = new Hud();
   const sky = new Sky(scene, IS_TOUCH ? 0.45 : 1);
   const city = new City(scene, world, RAPIER);
-  const library = new Library(scene, world, RAPIER, elevationAt(80, -790));
+  const library = new Library(scene, world, RAPIER);
   const particles = new Particles(scene);
   const vehicle = new PlayerVehicle(world, scene, RAPIER);
   const chase = new ChaseCamera(world, RAPIER);
@@ -81,10 +81,11 @@ async function boot() {
   const owner = new OwnerGate(game.wallet);
   const dmv = new DmvDesk(game.wallet, owner);
   hud.onDmv = () => dmv.open();
-  library.onEnter = () => dmv.open(); // the DMV desk is in Astor Hall
+  library.onDesk = () => { game.arrivedAtDmv(); dmv.open(); }; // Rose Main Reading Room
   void game.wallet.connect();
   const minimap = new Minimap(hud.root, IS_TOUCH);
-  minimap.dmv = library.gate.clone();
+  minimap.dmv = library.desk.clone();
+  game.dmvTarget = library.desk;
 
   // tonight's weather rotates with the local date (NR.setSky overrides)
   const applySky = (st: SkyState) => {
@@ -350,7 +351,7 @@ async function boot() {
 
     if (mapOpen) {
       vehicle.worldPosition(camPos);
-      minimap.renderFull(camPos, vehicle.forwardDir(mapFwd), game.checkpointTarget, game.gasPositions, game.raceLine);
+      minimap.renderFull(camPos, vehicle.forwardDir(mapFwd), game.checkpointTarget, game.gasPositions, game.raceLine ?? game.navLine);
       composer.render(); // sim frozen behind the map
       return;
     }
@@ -380,7 +381,7 @@ async function boot() {
     vehicle.syncVisuals(alpha);
     vehicle.emitEffects(particles);
     crash.syncDetached(alpha);
-    library.update(realDt, vehicle, crash, hud, game.state === 'running', () => chase.snap(vehicle));
+    library.update(realDt, vehicle, crash, hud, game.state === 'running');
     traffic.sync(alpha);
     particles.update(realDt * crash.timeScale);
 
@@ -429,7 +430,7 @@ async function boot() {
       vehicle.forwardDir(mapFwd),
       game.checkpointTarget,
       game.gasPositions,
-      game.raceLine
+      game.raceLine ?? game.navLine
     );
 
     fpsAcc += realDt;

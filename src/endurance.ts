@@ -214,3 +214,14 @@ export function buildEnduranceRoute(portals: TunnelPortal[]): EnduranceRoute {
     startYaw: Math.atan2(d1[0] - d0[0], d1[1] - d0[1]),
   };
 }
+
+/** road route from `from` to `to` (any streets, no tunnels), for directions */
+export function routeTo(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3[] {
+  const any = /(?:)/;
+  const a = nodeNear(from.x, from.z, any), b = nodeNear(to.x, to.z, any);
+  if (a < 0 || b < 0) return [];
+  const pts = shortestPath(a, b, any).map(v3);
+  pts.unshift(from.clone());
+  pts.push(to.clone());
+  return pts;
+}

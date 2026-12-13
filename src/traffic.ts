@@ -4,6 +4,7 @@ import { G_GROUND, G_BUILDING, G_CHASSIS, G_PART, G_TRAFFIC, groups } from './tu
 import {
   EDGES, EDGE_LEN, NODE_EDGES, MAP_EDGE,
   edgePoint, edgeDir, hasSignal, nsGreen, ewGreen, elevationAt,
+  NYPL, POCKET,
 } from './city';
 import { addEdgeLines } from './carModel';
 import type { PlayerVehicle } from './vehicle';
@@ -464,6 +465,7 @@ export class ParkedCars {
           const x = _p.x + _d.z * kerb * side;
           const z = _p.z - _d.x * kerb * side;
           if (Math.abs(x) > MAP_EDGE - 60 || Math.abs(z) > MAP_EDGE - 60) continue;
+          if (z < NYPL.cz + NYPL.hz + 12 && x > NYPL.cx && x < POCKET.x1 + 4) continue; // library frontage stays clear
           cand.push({ x, z, yaw: side < 0 ? yaw : yaw + Math.PI });
         }
       }

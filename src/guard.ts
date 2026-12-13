@@ -41,7 +41,7 @@ export function domainAllowed(): boolean {
     'gap:14px;color:#ffb347;letter-spacing:3px;text-align:center;padding:16px;';
   const h = document.createElement('div');
   h.style.cssText = 'font-size:28px;font-weight:700;';
-  h.textContent = 'NIGHT RUN: NYC';
+  h.textContent = 'NIGHT RUN';
   const p = document.createElement('div');
   p.style.cssText = 'font-size:14px;color:#58e6ff;';
   p.textContent = 'This copy is not authorized. Play the official version at';
