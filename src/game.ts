@@ -10,7 +10,8 @@ import type { Input } from './input';
 import {
   DailyStore, buildDailyRoute, localDateKey, type LeaderboardSource,
 } from './daily';
-import { CreditWallet, EARN } from './credits';
+import { CreditWallet, EARN, type EarnKind } from './credits';
+import { api } from './api';
 import {
   buildEnduranceRoute, ENDURANCE_LAPS, ENDURANCE_LAP_CREDITS, ENDURANCE_FINISH_CREDITS,
   type EnduranceRoute,
@@ -165,6 +166,17 @@ export class Game {
     });
 
     this.hud.setCredits(this.wallet.balance);
+    this.wallet.onSync = (me) => {
+      this.hud.setCredits(me.balance);
+      this.hud.setLicense({ licensed: me.player.licensed, name: me.player.displayName, expiresAt: me.expiresAt });
+      this.syncGarage();
+    };
+    this.wallet.onPart = (id) => {
+      this.syncGarage();
+      if (this.state === 'running' || this.state === 'results') this.hud.showPartInstalled(id, this.wallet.garage.length);
+    };
+    this.syncGarage();
+    this.hud.setLicense(null);
     this.refreshDaily();
     this.refreshEndurance();
     this.hud.showAttract(true);
@@ -202,8 +214,17 @@ export class Game {
     for (const c of this.routeGas) { c.mesh.visible = on; c.cooldown = 0; }
   }
 
+  /** GM mode on/off (main.ts). Any run that saw GM is tainted: no Credits, parts or board times */
+  gmActive = false;
+  private gmUsed = false;
+  setGm(on: boolean) {
+    this.gmActive = on;
+    if (on) this.gmUsed = true;
+  }
+
   private start(mode: RunMode = 'arcade') {
     this.runEarned = 0;
+    this.gmUsed = this.gmActive;
     this.fuel = 100;
     this.vehicle.fuelEmpty = false;
     this.sinking = 0;
@@ -307,9 +328,24 @@ export class Game {
     });
   }
 
+  /** installed parts → car visuals/handling + garage panel */
+  private syncGarage() {
+    const g = this.wallet.garage;
+    if (g.join() !== this.garageKey) {
+      this.garageKey = g.join();
+      this.vehicle.setGarage(g);
+    }
+    this.hud.setGarage(g, this.wallet.setsCleared);
+  }
+  private garageKey = '-';
+
   /** pay Credits (capped per day) + HUD feedback; returns amount paid */
-  private pay(amount: number, label: string): number {
-    const paid = this.wallet.earn(amount);
+  private pay(amount: number, label: string, kind: EarnKind, ref?: string, detail?: number): number {
+    if (this.gmUsed) {
+      if (label) this.hud.popup(`${label} — GM RUN, NO CREDITS`);
+      return 0;
+    }
+    const paid = this.wallet.earn(kind, amount, ref, detail);
     this.runEarned += paid;
     this.hud.setCredits(this.wallet.balance);
     if (label) this.hud.popup(paid > 0 ? `${label} +${paid} CR` : `${label} — DAILY CAP REACHED`);
@@ -347,7 +383,8 @@ export class Game {
   private finishDaily() {
     const date = this.runDate;
     const res = this.daily.completeDaily(date, this.sprintTime);
-    const paid = this.pay(res.bonus + res.streakBonus, '');
+    const paid = (res.bonus ? this.pay(res.bonus, '', 'daily_first', date) : 0)
+      + (res.streakBonus ? this.pay(res.streakBonus, '', 'streak', date, res.streak) : 0);
     // the cap may have clipped it: show what actually landed
     if (paid < res.bonus + res.streakBonus) {
       res.streakBonus = Math.max(0, paid - res.bonus);
@@ -362,6 +399,7 @@ export class Game {
     this.hud.setDailyTimer(null);
     this.hud.setWarning(null);
     this.hud.showResults({ ...res, date, top: [], bestSprint: this.daily.bestSprint });
+    this.postRace('daily', res.time, date, 'NYC TOP 5 · TODAY');
     // async so a server board can slot in; the local one resolves next tick
     const lb = this.leaderboard;
     lb.submit(date, res.time)
@@ -374,16 +412,32 @@ export class Game {
       .catch(() => { /* board unavailable: the local result is already shown */ });
   }
 
+  /** post a finished time to the server board (licensed only) and show it */
+  private postRace(board: 'daily' | 'endurance', time: number, date: string | undefined, title: string) {
+    if (this.gmUsed) {
+      this.hud.setGlobalBoard(title, null, 'GM run: not posted to the leaderboard.');
+      return;
+    }
+    if (!this.wallet.online) return;
+    if (!this.wallet.licensed) {
+      this.hud.setGlobalBoard(title, null, 'Get your DMV license to post this time to the NYC leaderboard.');
+      return;
+    }
+    api.race(board, time, date)
+      .then((r) => { if (this.state === 'results') this.hud.setGlobalBoard(title, r.top); })
+      .catch(() => { /* local result already on screen */ });
+  }
+
   /** crossed the line on the final lap: bank the time, pay out, results */
   private finishEndurance() {
     const total = this.sprintTime;
     const today = localDateKey();
     const prevBest = this.endurance.best;
-    const newBest = prevBest === null || total < prevBest;
+    const newBest = !this.gmUsed && (prevBest === null || total < prevBest);
     if (newBest) this.endurance.best = total;
     let finishPay = 0;
-    if (this.endurance.paidDay !== today) {
-      finishPay = this.pay(ENDURANCE_FINISH_CREDITS, '');
+    if (this.endurance.paidDay !== today && !this.gmUsed) {
+      finishPay = this.pay(ENDURANCE_FINISH_CREDITS, '', 'endurance_finish', today);
       this.endurance.paidDay = today;
     }
     try { localStorage.setItem(KEY_ENDURANCE, JSON.stringify(this.endurance)); } catch { /* private */ }
@@ -399,6 +453,7 @@ export class Game {
       total, laps: this.lapTimes.slice(), best: this.endurance.best, newBest,
       lapCredits: ENDURANCE_LAP_CREDITS * ENDURANCE_LAPS, finishPay, runEarned: this.runEarned,
     });
+    this.postRace('endurance', total, undefined, 'NYC TOP 5 · ALL TIME');
   }
 
   private backToAttract() {
@@ -450,7 +505,7 @@ export class Game {
       this.lapStart = this.sprintTime;
       this.lapTimes.push(lapTime);
       this.lapsDone++;
-      this.pay(ENDURANCE_LAP_CREDITS, '');
+      this.pay(ENDURANCE_LAP_CREDITS, '', 'endurance_lap');
       if (this.lapsDone >= ENDURANCE_LAPS) {
         this.finishEndurance();
         return;
@@ -588,7 +643,7 @@ export class Game {
           return;
         } else if (this.cpIndex >= this.cpTargets.length) {
           const record = this.daily.recordSprint(this.sprintTime);
-          this.pay(EARN.sprintSet, record ? 'BEST SPRINT' : 'SET CLEARED');
+          this.pay(EARN.sprintSet, record ? 'BEST SPRINT' : 'SET CLEARED', 'sprint_set');
           this.rollCheckpoints();
         } else {
           this.hud.popup('CHECKPOINT');

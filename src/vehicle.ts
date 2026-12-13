@@ -3,6 +3,7 @@ import type RAPIER_API from '@dimforge/rapier3d-compat';
 import { TUNING, G_ALL, G_GROUND, G_CHASSIS, G_BUILDING, G_TRAFFIC, groups } from './tuning';
 import { SPAWN, elevationAt } from './city';
 import { buildCarModel, type CarModel } from './carModel';
+import { garageMods } from '../shared/parts';
 import type { Input } from './input';
 import type { Particles } from './particles';
 
@@ -105,6 +106,9 @@ export class PlayerVehicle {
     this.snapTransforms();
   }
 
+  owned = new Set<string>();
+  mods = garageMods([]);
+
   applyTuning() {
     const t = TUNING;
     this.hullColl.setMass(t.mass * 0.45);
@@ -113,13 +117,13 @@ export class PlayerVehicle {
     for (let i = 0; i < 4; i++) {
       const c = this.controller;
       c.setWheelSuspensionRestLength(i, t.suspRest);
-      c.setWheelSuspensionStiffness(i, t.suspStiffness);
+      c.setWheelSuspensionStiffness(i, t.suspStiffness * this.mods.stiffness);
       c.setWheelSuspensionCompression(i, t.suspDampCompression);
       c.setWheelSuspensionRelaxation(i, t.suspDampRelaxation);
       c.setWheelMaxSuspensionTravel(i, t.suspTravel);
       c.setWheelMaxSuspensionForce(i, 90000);
       c.setWheelFrictionSlip(i, 10.5);
-      c.setWheelSideFrictionStiffness(i, i < 2 ? t.frontGrip : t.rearGrip);
+      c.setWheelSideFrictionStiffness(i, (i < 2 ? t.frontGrip : t.rearGrip) * this.mods.grip);
       c.setWheelRadius(i, this.model.wheelRadius);
     }
   }
@@ -194,22 +198,25 @@ export class PlayerVehicle {
     this.braking = false;
     this.handbraking = input.handbrake;
 
-    const falloff = Math.max(0, 1 - Math.max(0, this.forwardSpeed) / t.maxSpeed);
+    const m = this.mods;
+    const falloff = Math.max(0, 1 - Math.max(0, this.forwardSpeed) / (t.maxSpeed + m.maxSpeed));
+    const power = t.enginePower * m.power;
+    const brakeForce = t.brakeForce * m.brake;
     this.throttle01 = input.throttle;
     if (input.throttle > 0 && !this.fuelEmpty) {
       if (this.forwardSpeed < -0.5) {
-        brake = t.brakeForce; // braking out of reverse
+        brake = brakeForce; // braking out of reverse
         this.braking = true;
       } else {
-        drive = t.enginePower * (0.3 + 0.7 * falloff);
+        drive = power * (0.3 + 0.7 * falloff);
       }
     }
     if (input.brake > 0) {
       if (this.forwardSpeed > 0.5) {
-        brake = t.brakeForce;
+        brake = brakeForce;
         this.braking = true;
       } else if (!this.fuelEmpty) {
-        drive = this.forwardSpeed > -13 ? -t.enginePower * 0.45 : 0; // reverse
+        drive = this.forwardSpeed > -13 ? -power * 0.45 : 0; // reverse
       }
     }
 
@@ -228,14 +235,14 @@ export class PlayerVehicle {
 
     // ---- tire model: rear grip fades past slip threshold + handbrake cut ----
     const slipFade = THREE.MathUtils.smoothstep(this.slipAngle, 0.16, 0.62);
-    let rearGrip = t.rearGrip * (1 - t.driftGripDrop * slipFade);
+    let rearGrip = t.rearGrip * m.grip * (1 - t.driftGripDrop * slipFade);
     // power-on oversteer
     rearGrip *= 1 - 0.12 * input.throttle * Math.abs(this.steer) / Math.max(0.05, steerMax);
-    if (input.handbrake) rearGrip = t.rearGrip * t.handbrakeGripCut;
+    if (input.handbrake) rearGrip = t.rearGrip * m.grip * t.handbrakeGripCut;
     c.setWheelSideFrictionStiffness(2, rearGrip);
     c.setWheelSideFrictionStiffness(3, rearGrip);
-    c.setWheelSideFrictionStiffness(0, t.frontGrip);
-    c.setWheelSideFrictionStiffness(1, t.frontGrip);
+    c.setWheelSideFrictionStiffness(0, t.frontGrip * m.grip);
+    c.setWheelSideFrictionStiffness(1, t.frontGrip * m.grip);
 
     // drift recoverability: damp yaw as slip grows so it doesn't snap around
     this.body.setAngularDamping(0.6 + slipFade * 1.4);
@@ -284,8 +291,8 @@ export class PlayerVehicle {
       w.rotation.x = this.controller.wheelRotation(i) ?? 0;
     }
 
-    this.model.brakeMat.emissiveIntensity =
-      this.braking || this.handbraking ? 7 : 1.2;
+    const tail = this.owned.has('taillights') ? 1 : 0.35;
+    this.model.brakeMat.emissiveIntensity = (this.braking || this.handbraking ? 7 : 1.2) * tail;
   }
 
   /** tire smoke while drifting + slope flow/drag streaks; call per render frame */
@@ -360,6 +367,15 @@ export class PlayerVehicle {
   rebuildVisual() {
     this.model.dispose();
     this.model = buildCarModel(this.scene);
+    this.model.applyGarage(this.owned);
     this.syncVisuals(1);
+  }
+
+  /** installed restoration parts: visuals + handling */
+  setGarage(owned: Iterable<string>) {
+    this.owned = new Set(owned);
+    this.mods = garageMods(this.owned);
+    this.model.applyGarage(this.owned);
+    this.applyTuning();
   }
 }

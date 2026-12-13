@@ -61,7 +61,7 @@ const LS_KEY = 'nightrun-tuning-v2';
 
 export class Panel {
   private el: HTMLDivElement;
-  private visible = false;
+  visible = false;
   private valueEls = new Map<string, HTMLSpanElement>();
 
   constructor(private onVehicleChange: () => void) {

@@ -41,6 +41,8 @@ Each item ends with a **Pass** test.
 *Pass:* 4 of 5 new testers per input type (keyboard, touch) move within 30 s and finish the first set without coaching.
 
 **P2 Restoration garage (new).** Start the Supra as a rough project car. Parts earned from sprints, Daily Routes and endurance install onto it, and each installed part is visible on the wireframe model and/or changes a `TUNING` value within limits (e.g. better brakes or tires). This reuses the crash system's panel structure: a restored panel replaces a beat-up one.
+
+*Built (10 Dec 2026):* 9 parts in 3 stages ([shared/parts.ts](../shared/parts.ts)). Headlights, tail lamps, glass, rims, coilovers (ride height) and bodywork change the look; brakes +12%, tires +6% grip, coilovers +10% spring rate; the turbo rebuild (+8% power, +2.5 m/s top speed) comes only from an endurance finish. Awards: the 1st arcade set then every 3rd, each first Daily clear, each endurance finish. The server grants parts (table `garage`) and they move with the guest save into a license. Parts are not capped by the daily Credit cap.
 *Pass:* earning and installing a part changes the car visibly and persists across a reload.
 
 **P3 Guest progress (moves saves server-side).** Opaque, expiring, first-party guest cookie. Garage, parts, route completions and streak are stored server-side. The guest cookie lasts 7 days from last activity, and its expiry is shown in the UI. With no cookies, play is explicit session-only, as it works today. The Credit balance is server-only.
@@ -77,6 +79,8 @@ Each item ends with a **Pass** test.
 *Gate:* 50 clients, 30 min, including a boss event, a pile-up, an endurance start and 10 reconnects; the 51st client gets the capacity response. At 20 ticks/s and 100 ms RTT: p95 sim step ≤ 50 ms, p95 remote-event visibility ≤ 300 ms, zero duplicate rewards. Also: client frame time on the reference phone stays playable with 49 remote wireframe cars.
 
 **G1 Owner identity (secures existing GM).** The existing GM toggle requires a passkey with fresh user verification, verified server-side; player sessions cannot enter GM. Biometric-only vs. device-PIN fallback is an owner decision. A recovery credential and revocation path are documented.
+
+*Built (10 Dec 2026):* the owner is the license whose email equals the `OWNER_EMAIL` secret. From the DMV desk the owner registers passkeys (user verification required, `passkeys` table). **G** asks for a fresh passkey check and the server opens GM for that session for 4 h; **SHIFT+G** signs the owner in by passkey on a new device. GM sessions are refused Credits, parts and leaderboard posts on the server, and the client marks any run that saw GM so it pays nothing. Every passkey add, GM open/close and refusal goes to `gm_audit`. **Recovery:** sign in by email code and add a new passkey. **Revocation:** change `OWNER_EMAIL` (all keys stop working) or delete rows in `passkeys`. The tuning panel (P) is GM-only in production; `npm run dev` keeps the free G toggle.
 
 **G2 Live GM controls (extend existing).** Keep invulnerability, flags, ghosting and density. Add: a map selector; start/end a timed **boss encounter** while driving a tagged boss car; a **flight** toggle independent of invulnerability; **weather/time** driven by the existing `SKY_STATES` (`NR.setSky` becomes a broadcast command); start/abort the endurance race. Changes are versioned and broadcast to late joiners, with a snapshot + Undo; temporary effects expire when the owner disconnects. Ghosted buildings become world edits that are previewed and undoable before broadcast.
 
@@ -118,6 +122,11 @@ Out of scope for this upgrade: trading, passive income, resale, rare/seasonal pa
 
 ## 06 Services and security
 
+**Backend as built (decided 9 Dec 2026; Wix deferred).** Cloudflare Pages Functions (`functions/api`, logic in `server/app.ts`) on the same origin as the game, plus D1 (`migrations/`). Guest session = opaque HttpOnly cookie, sliding 7 days. DMV license = **email one-time code** (6 digits, 10 min, 5 tries, sent via Resend); no passwords. Server-side Credit ledger: append-only, idempotent per `ref`, 200/day cap, interval limits per earn kind; the server decides every amount. A guest's Credits and race bests are claimed into a license exactly once. Leaderboards: licensed drivers only, with plausibility floors.
+
+**Built to migrate.** Everything references our own stable `players.id`; ways to sign in live in `identities(provider, subject)`. Adding Wix later = adding `provider='wix'` rows matched by verified email, either at redeem time (keep email codes) or by switching the DMV to Wix-managed login. The ledger is ours; a store only ever receives a single-use coupon, so changing or adding stores never touches balances.
+
+
 New services behind the existing static client: **account** (guest + license), **progress** (garage, parts, streaks, leaderboards), **ledger + merchant adapter** (Credits, redemption), **map server** (multiplayer), **GM command service**. Durable records: player, vehicle, part, milestone, guest claim, ledger entry, redemption, race result, world snapshot, GM audit, note.
 
 Security: Secure/HttpOnly/SameSite cookies, origin checks, short-lived map tickets, per-owner authorization, server validation of checkpoints/awards, rate limits on economic actions, an audit log for every grant/debit/GM command, and merchant secrets only in the adapter. The current client domain lock and obfuscation stay as deterrents. They are not security, and no game value may depend on them.
@@ -143,7 +152,7 @@ Phases 1–2 need no backend and can ship to the current Cloudflare Pages deploy
 
 - **Now:** Credit earn rates per activity and a daily earn cap (needed before Credits have real value); reference phone; first reward part.
 - **Decided (9 Dec 2026):** endurance = 3 laps; the final lap goes through the Lincoln Tunnel; no pit stops, gas cans on the racing line instead.
-- **Before 3:** backend host (stay on Cloudflare vs. another provider); account method; guest lifetime; library look and naming.
+- **Decided (9 Dec 2026):** backend on Cloudflare (Pages Functions + D1); DMV sign-in by email one-time code; guest lifetime 7 days sliding; Wix deferred and migration-ready. **Open:** email sender (Resend proposed) and its DNS records; in-world library look.
 - **Before 4:** GM inside or outside the 50 seats; server-driven vs. cosmetic traffic; region and budget.
 - **Before 5:** biometric-only vs. PIN fallback; recovery; capture device and retention.
 - **Before 6:** merchant, products, Credit→discount rate, max discount per order, refunds, whether guest-earned Credits qualify after licensing, pilot budget.

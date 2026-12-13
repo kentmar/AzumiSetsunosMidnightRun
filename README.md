@@ -15,7 +15,7 @@ npm run dev        # → http://localhost:5173
 `SPACE` handbrake (drift) · `R` flip rescue · `ENTER` drive / drive again ·
 `D` run today's Daily Route (attract screen; or click/tap the DAILY ROUTE panel) ·
 `E` endurance race (attract screen; or click/tap the ENDURANCE panel) ·
-`P` tuning panel · `ESC` pause
+`ESC` pause. GM only: `G` GM mode · `P` tuning panel (both free in `npm run dev`)
 
 ## Where things live
 
@@ -36,6 +36,42 @@ npm run dev        # → http://localhost:5173
 | **Credits** | [src/credits.ts](src/credits.ts) | Earned Credits (100 = $1 store discount): +2 per checkpoint set, +15 first Daily clear, streak bonuses 10/25/50/100, 200/day cap. **Provisional**: localStorage only, not redeemable until the server ledger + DMV ship (docs/PRD.md). |
 | HUD | [src/hud.ts](src/hud.ts) | Tactical amber/cyan: big MPH, fuel, integrity, credits, checkpoints, boundary warning, attract-screen daily panel (status, streak, tonight's sky), Daily Route clock + results screen. |
 | Bootstrap | [src/main.ts](src/main.ts) | 60 Hz fixed-step accumulator (slow-mo scales sim time), render interpolation, one-shot cubemap for wet-road/paint reflections. `window.NR` = debug handle. |
+
+## Restoration garage
+
+The Supra starts as a rough project car. [shared/parts.ts](shared/parts.ts) lists the 9 parts,
+their award rules and handling bonuses (shared by client and server). Installed parts restyle
+the car (`applyGarage` in [src/carModel.ts](src/carModel.ts)) and scale handling
+(`setGarage` in [src/vehicle.ts](src/vehicle.ts)).
+
+## Backend (Pages Functions + D1)
+
+`functions/api/[[path]].ts` → [server/app.ts](server/app.ts): guest sessions, the server Credit ledger
+([server/economy.ts](server/economy.ts) holds the rates/caps), email-code DMV licenses, race boards.
+Schema in [migrations/](migrations/). Client side: [src/api.ts](src/api.ts), [src/credits.ts](src/credits.ts)
+(server-backed wallet, local fallback), [src/dmv.ts](src/dmv.ts) (the DMV desk).
+
+Local: `npx wrangler d1 migrations apply DB --local`, `npm run build`, then
+`npx wrangler pages dev dist --port 8788` (launch config "api"). `.dev.vars` with
+`DEV_EMAIL_ECHO=1` shows the DMV code on screen instead of emailing it. `npm run dev`
+proxies `/api` to :8788; without it the game runs offline on a local balance.
+
+Production: `npx wrangler d1 migrations apply DB --remote` once per migration, and
+`npx wrangler pages secret put RESEND_API_KEY --project-name night-run-nyc` to open the
+DMV (until then it answers "not open yet"; guests and Credits still work).
+
+## Owner GM (passkey)
+
+GM mode (invulnerable, collider overlay, flags, ghosting, tuning) is owner-only outside `npm run dev`.
+The owner is the license whose email matches the `OWNER_EMAIL` secret:
+
+1. `npx wrangler pages secret put OWNER_EMAIL --project-name night-run-nyc`
+2. Sign in at the DMV with that email → **ADD A PASSKEY** (Face ID / Touch ID / device PIN).
+3. While driving: **G** → passkey check → GM for 4 h. New device: **SHIFT+G** signs in by passkey.
+
+GM sessions earn nothing and post no times (enforced by the server). Audit log: `gm_audit` table.
+Locally, put `OWNER_EMAIL=...` in `.dev.vars`. Logic: [server/app.ts](server/app.ts) ("owner + GM"),
+[src/owner.ts](src/owner.ts).
 
 ## Deploy (Cloudflare Pages)
 
@@ -61,7 +97,7 @@ always allowed (so the main site can embed it); add the project's own
 
 ## Feel-tuning workflow
 
-1. Press **P** in game — sliders bind directly to `TUNING`; vehicle keys re-apply physics live.
+1. Press **P** in game (`npm run dev`, or GM mode in production) — sliders bind directly to `TUNING`; vehicle keys re-apply physics live.
 2. Iterate grip balance (`frontGrip` vs `rearGrip`), `suspStiffness`/damping for body roll,
    `handbrakeGripCut` for drift entry, `crashDvHard` for how survivable crashes are.
 3. **COPY JSON** and paste the values into `src/tuning.ts` to make them the new defaults.

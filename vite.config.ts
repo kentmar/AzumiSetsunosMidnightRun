@@ -50,6 +50,8 @@ function obfuscateGameCode(): Plugin {
 }
 
 export default defineConfig({
+  // `npm run dev` talks to the backend run by `wrangler pages dev dist --port 8788`
+  server: { proxy: { '/api': 'http://localhost:8788' } },
   define: {
     __ALLOWED_HOSTS__: JSON.stringify(allowedHosts),
   },

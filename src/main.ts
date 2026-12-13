@@ -10,6 +10,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { TUNING } from './tuning';
 import { Input } from './input';
 import { TouchControls, IS_TOUCH } from './touch';
+import { DmvDesk } from './dmv';
+import { OwnerGate } from './owner';
 import { Particles } from './particles';
 import { Sky, SKY_STATES, dailySkyState, type SkyState } from './sky';
 import { localDateKey } from './daily';
@@ -72,6 +74,12 @@ async function boot() {
   const parked = new ParkedCars(world, RAPIER, scene, TUNING.parkedCars);
   game = new Game(scene, city, vehicle, crash, hud, input);
   game.onRespawn = () => chase.snap(vehicle);
+
+  // NYC Public Library DMV desk (email-code license) + server session
+  const owner = new OwnerGate(game.wallet);
+  const dmv = new DmvDesk(game.wallet, owner);
+  hud.onDmv = () => dmv.open();
+  void game.wallet.connect();
   const minimap = new Minimap(hud.root, IS_TOUCH);
 
   // tonight's weather rotates with the local date (NR.setSky overrides)
@@ -142,7 +150,8 @@ async function boot() {
     traffic.setDensity(TUNING.trafficCars);
     parked.setDensity(TUNING.parkedCars);
   });
-  input.onPress('KeyP', () => panel.toggle());
+  // the tuning panel changes the car: dev builds, or GM in production
+  input.onPress('KeyP', () => { if (import.meta.env.DEV || gmMode) panel.toggle(); });
 
   // ---- GM mode: collision overlay + map-discrepancy flagging ----
   // G toggles red collider outlines; F drops a flag (with an optional typed
@@ -209,15 +218,40 @@ async function boot() {
     flagMarkers.add(m);
   };
   for (const f of gmFlags) addFlagBeacon(f.x, f.z);
-  input.onPress('KeyG', () => {
-    gmMode = !gmMode;
+  const setGm = (on: boolean) => {
+    gmMode = on;
+    game.setGm(on); // taints the run: no Credits, parts or board times
     city.setDebug(gmMode);
     crash.godMode = gmMode; // invulnerable while surveying
     flagMarkers.visible = true;
     if (gmMode) { crash.repair(); game.fuel = 100; vehicle.fuelEmpty = false; }
+    else if (!import.meta.env.DEV && panel.visible) panel.toggle();
     hud.popup(gmMode
-      ? 'GM MODE — INVULNERABLE · F FLAG · HOLD V GHOST · X EXPORT · P DENSITY'
+      ? 'GM MODE — INVULNERABLE · F FLAG · HOLD V GHOST · X EXPORT · P TUNING'
       : 'GM MODE OFF');
+  };
+  // GM is owner-only (PRD G1). `npm run dev` keeps the old free toggle; every
+  // other build needs the server to open GM after a passkey check. G when
+  // signed in as the owner; SHIFT+G signs the owner in by passkey on a new device.
+  let gmBusy = false;
+  input.onPress('KeyG', () => {
+    if (gmMode) {
+      setGm(false);
+      if (!import.meta.env.DEV) void owner.exit();
+      return;
+    }
+    if (import.meta.env.DEV) { setGm(true); return; }
+    if (owner.gmOpen) { setGm(true); return; }
+    const shift = input.has('ShiftLeft') || input.has('ShiftRight');
+    if (gmBusy || !(owner.isOwner || shift)) return; // players: G does nothing
+    gmBusy = true;
+    void owner.unlock().then((r) => {
+      gmBusy = false;
+      if (r === 'open') setGm(true);
+      else if (r === 'again') hud.popup('PRESS G AGAIN FOR THE PASSKEY CHECK');
+      else if (r === 'denied') hud.popup('GM — OWNER ONLY');
+      else if (r === 'unsupported') hud.popup('GM — THIS BROWSER HAS NO PASSKEYS');
+    });
   });
   input.onPress('KeyF', () => {
     if (!gmMode || noteBox) return;
@@ -316,8 +350,8 @@ async function boot() {
       composer.render(); // sim frozen behind the map
       return;
     }
-    if (paused) {
-      composer.render(); // frozen frame
+    if (paused || dmv.isOpen) {
+      composer.render(); // frozen frame (pause menu or DMV desk)
       return;
     }
 

@@ -26,7 +26,49 @@ export interface CarModel {
   shellBasePositions: Float32Array;
   brakeMat: THREE.MeshStandardMaterial;
   headlights: THREE.SpotLight[];
+  /** show installed restoration parts (rough project car → restored) */
+  applyGarage(owned: Set<string>): void;
   dispose(): void;
+}
+
+/** the bits of a car the garage restyles */
+interface Roles {
+  paint: THREE.LineSegments[];
+  glass: THREE.LineSegments[];
+  rims: THREE.LineSegments[];
+  headMats: THREE.MeshStandardMaterial[];
+  body: THREE.Object3D | null;
+}
+const newRoles = (): Roles => ({ paint: [], glass: [], rims: [], headMats: [], body: null });
+
+function setEdge(lines: THREE.LineSegments[], color: number, opacity: number) {
+  for (const l of lines) {
+    const m = l.material as THREE.LineBasicMaterial;
+    m.color.setHex(color);
+    m.opacity = opacity;
+  }
+}
+
+/**
+ * Rough project car → restored, one part at a time. Parts without a visual
+ * here (brakes, tires, turbo) are handling upgrades only.
+ */
+function garageApplier(roles: Roles, headlights: THREE.SpotLight[]) {
+  const bodyY = roles.body?.position.y ?? 0;
+  return (owned: Set<string>) => {
+    // bodywork & paint: faded rust lines → full glowing paint
+    setEdge(roles.paint, owned.has('bodywork') ? EDGE_COLOR : 0x8f5236, owned.has('bodywork') ? 0.95 : 0.5);
+    // glass: dull grey → clear cyan
+    setEdge(roles.glass, owned.has('glass') ? 0x58e6ff : 0x56636b, owned.has('glass') ? 0.5 : 0.2);
+    // rims: rusted steelies → polished alloys
+    setEdge(roles.rims, owned.has('rims') ? 0xe4edf6 : 0x7a5a40, owned.has('rims') ? 0.8 : 0.35);
+    // headlights: yellowed, weak beams → full strength
+    const head = owned.has('headlights');
+    for (const m of roles.headMats) m.emissiveIntensity = head ? 3.5 : 0.6;
+    for (const sp of headlights) sp.intensity = head ? 260 : 95;
+    // coilovers: worn springs ride high
+    if (roles.body) roles.body.position.y = bodyY + (owned.has('coilovers') ? 0 : 0.05);
+  };
 }
 
 const BODY_COLOR = 0xc7472e; // burnt orange-red
@@ -69,12 +111,13 @@ function makeBlobShadow(group: THREE.Group) {
   group.add(shadow);
 }
 
-function makeLightRig(group: THREE.Group, halfLen: number) {
+function makeLightRig(group: THREE.Group, halfLen: number, roles: Roles) {
   const headMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xfff2cc,
     emissiveIntensity: 3.5,
   });
+  roles.headMats.push(headMat);
   const brakeMat = new THREE.MeshStandardMaterial({
     color: 0x330000,
     emissive: 0xff1a1a,
@@ -134,6 +177,7 @@ function makeParts(
 function buildFromTemplate(scene: THREE.Scene, template: THREE.Group): CarModel {
   const group = new THREE.Group();
   const car = template.clone(true);
+  const roles = newRoles();
 
   // find wheels + body in the clone; a multi-material glTF 'body' imports as a
   // group of one mesh per primitive — take the biggest as the crumple shell
@@ -179,17 +223,22 @@ function buildFromTemplate(scene: THREE.Scene, template: THREE.Group): CarModel 
     const src = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const name = (src?.name ?? '').toLowerCase();
     let fill = 0x0b0b10, edge = 0x8a9aad, edgeOp = 0.3, emissive = 0;
-    if (/car_paint/.test(name)) { fill = 0x170a06; edge = EDGE_COLOR; edgeOp = 0.95; }
-    else if (/window/.test(name)) { fill = 0x040609; edge = 0x58e6ff; edgeOp = 0.5; }
+    let role: 'paint' | 'glass' | 'rims' | 'head' | null = null;
+    if (/car_paint/.test(name)) { fill = 0x170a06; edge = EDGE_COLOR; edgeOp = 0.95; role = 'paint'; }
+    else if (/window/.test(name)) { fill = 0x040609; edge = 0x58e6ff; edgeOp = 0.5; role = 'glass'; }
     else if (/tire/.test(name)) { fill = 0x101014; edge = 0x39424e; edgeOp = 0.45; }
-    else if (/rim|chrome|mirror/.test(name)) { fill = 0x15151c; edge = 0xb9c6d6; edgeOp = 0.5; }
+    else if (/rim|chrome/.test(name)) { fill = 0x15151c; edge = 0xb9c6d6; edgeOp = 0.5; role = 'rims'; }
+    else if (/mirror/.test(name)) { fill = 0x15151c; edge = 0xb9c6d6; edgeOp = 0.5; }
     else if (/back_light/.test(name)) { fill = 0x1a0406; emissive = 0xff1a1a; edge = 0xff5566; edgeOp = 0.6; }
-    else if (/headlight|lamp/.test(name)) { fill = 0x171512; emissive = 0xfff2cc; edge = 0xffe9b0; edgeOp = 0.6; }
-    mesh.material = new THREE.MeshStandardMaterial({
+    else if (/headlight|lamp/.test(name)) { fill = 0x171512; emissive = 0xfff2cc; edge = 0xffe9b0; edgeOp = 0.6; role = 'head'; }
+    const mat = new THREE.MeshStandardMaterial({
       color: fill, metalness: 0.4, roughness: 0.6, ...off,
       ...(emissive ? { emissive, emissiveIntensity: 1.1 } : {}),
     });
-    addEdgeLines(mesh, edge, edgeOp);
+    mesh.material = mat;
+    const lines = addEdgeLines(mesh, edge, edgeOp);
+    if (role === 'head') roles.headMats.push(mat);
+    else if (role) roles[role].push(lines);
   });
 
   // wheel rigs at physics hardpoints; reparent glTF wheels into them recentered
@@ -214,6 +263,7 @@ function buildFromTemplate(scene: THREE.Scene, template: THREE.Group): CarModel 
   const REST_WHEEL_Y = WHEEL_ATTACH_Y - 0.24; // settled suspension height
   car.position.set(-center.x, REST_WHEEL_Y - center.y, -center.z);
   group.add(car);
+  roles.body = car;
 
   // shell for crumple: clone geometry so the shared template stays pristine
   // (cast: TS can't see the traverse-callback assignment above)
@@ -239,7 +289,7 @@ function buildFromTemplate(scene: THREE.Scene, template: THREE.Group): CarModel 
   });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a20, metalness: 0.5, roughness: 0.5 });
   const parts = makeParts(group, paint, dark, halfLen, false);
-  const { brakeMat, headlights } = makeLightRig(group, halfLen);
+  const { brakeMat, headlights } = makeLightRig(group, halfLen, roles);
   makeBlobShadow(group);
 
   scene.add(group);
@@ -253,6 +303,7 @@ function buildFromTemplate(scene: THREE.Scene, template: THREE.Group): CarModel 
     shellBasePositions,
     brakeMat,
     headlights,
+    applyGarage: garageApplier(roles, headlights),
     dispose() {
       scene.remove(group);
       shell.geometry.dispose(); // only the cloned crumple geometry
@@ -278,7 +329,9 @@ function buildProcedural(scene: THREE.Scene): CarModel {
   const shell = new THREE.Mesh(shellGeo, paint);
   shell.position.set(0, 0.02, 0);
   group.add(shell);
+  const roles = newRoles();
   const shellEdges = addEdgeLines(shell, EDGE_COLOR);
+  roles.paint.push(shellEdges);
   shell.userData.rebuildEdges = () => {
     shellEdges.geometry.dispose();
     shellEdges.geometry = new THREE.EdgesGeometry(shellGeo, 20);
@@ -289,11 +342,11 @@ function buildProcedural(scene: THREE.Scene): CarModel {
 
   const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.44, 2.0), glass);
   cabin.position.set(0, 0.46, -0.35);
-  addEdgeLines(cabin, 0x58e6ff, 0.55);
+  roles.glass.push(addEdgeLines(cabin, 0x58e6ff, 0.55));
   group.add(cabin);
 
   const parts = makeParts(group, paint, darkPaint, 2.15, true);
-  const { brakeMat, headlights } = makeLightRig(group, 2.15);
+  const { brakeMat, headlights } = makeLightRig(group, 2.15, roles);
 
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x141416, roughness: 0.9 });
   const hubMat = new THREE.MeshStandardMaterial({ color: 0x8a8a92, metalness: 0.9, roughness: 0.3 });
@@ -309,7 +362,7 @@ function buildProcedural(scene: THREE.Scene): CarModel {
     const tireGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.28, 14);
     tireGeo.rotateZ(Math.PI / 2);
     const tire = new THREE.Mesh(tireGeo, tireMat);
-    addEdgeLines(tire, 0x8a9aad, 0.5); // rim circles so wheel spin reads
+    roles.rims.push(addEdgeLines(tire, 0x8a9aad, 0.5)); // rim circles so wheel spin reads
     w.add(tire);
     const hubGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.3, 8);
     hubGeo.rotateZ(Math.PI / 2);
@@ -331,6 +384,7 @@ function buildProcedural(scene: THREE.Scene): CarModel {
     shellBasePositions,
     brakeMat,
     headlights,
+    applyGarage: garageApplier(roles, headlights),
     dispose() {
       scene.remove(group);
       group.traverse((o) => {

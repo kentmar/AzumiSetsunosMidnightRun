@@ -5,6 +5,7 @@ import { MAX_RPM, REDLINE_RPM } from './vehicle';
 import {
   DAILY_BONUS, STREAK_MILESTONES, formatTime, type DailyResult, type LeaderboardEntry,
 } from './daily';
+import { PARTS, PART_BY_ID, STAGES, TOTAL_PARTS, nextRegularPart, setsUntilPart } from '../shared/parts';
 import { creditsToDollars } from './credits';
 
 /** everything the Daily Route results screen shows */
@@ -100,6 +101,14 @@ export class Hud {
   private goPrompt: HTMLDivElement;
   private goSub!: HTMLDivElement;
   private goNote!: HTMLDivElement;
+  private goKicker!: HTMLDivElement;
+  private goHeadline!: HTMLDivElement;
+  private goDmvBtn!: HTMLDivElement;
+  private licenseEl!: HTMLDivElement;
+  private license: { licensed: boolean; name: string | null; expiresAt: number | null } =
+    { licensed: false, name: null, expiresAt: null };
+  /** set by main: open the DMV desk */
+  onDmv?: () => void;
   private driveBtn!: HTMLDivElement;
   /** set by Game: DMV screen's Drive again */
   onDriveAgain?: () => void;
@@ -216,6 +225,9 @@ export class Hud {
     // hidden while the reel plays so the city gets the whole frame
     this.playEls = Array.from(this.root.children).slice(1)
       .filter((c) => c !== this.flashEl && c !== this.pauseEl && c !== this.fpsEl && c !== this.popupEl) as HTMLElement[];
+    this.partEl = el(this.root, `position:absolute;left:50%;top:calc(6% + 70px);transform:translate(-50%,0);opacity:0;width:max-content;
+      padding:14px 28px;text-align:center;background:rgba(6,4,10,0.7);pointer-events:none;max-width:86vw;`, '');
+    brackets(this.partEl, 'rgba(88,230,255,0.6)', 8);
     this.attractEl = el(this.root, `position:absolute;inset:0;display:flex;flex-direction:column;
       justify-content:flex-end;padding:0 0 calc(30px + env(safe-area-inset-bottom)) 0;`);
     // letterbox bars + bottom gradient for legibility
@@ -224,6 +236,7 @@ export class Hud {
       background:linear-gradient(to top,rgba(3,1,4,0.92) 0%,rgba(3,1,4,0.55) 45%,transparent 100%);`);
     this.shotEl = el(this.attractEl, `position:absolute;left:max(28px,4vw);top:calc(7vh + 18px);
       font-size:11px;letter-spacing:5px;color:${CYAN};opacity:0.9;display:flex;align-items:center;gap:10px;`);
+    this.shotEl.classList.add("nr-wide");
     this.cutEl = el(this.attractEl, `position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;`);
 
     const row = el(this.attractEl, `position:relative;display:flex;align-items:flex-end;justify-content:space-between;
@@ -236,12 +249,22 @@ export class Hud {
       text-shadow:0 0 18px rgba(255,60,60,0.8);margin-top:6px;`, 'N Y C');
     this.taglineEl = el(left, `font-size:14px;letter-spacing:3px;color:#fff;opacity:0.85;margin-top:18px;
       line-height:1.6;min-height:22px;transition:opacity 0.5s;text-transform:none;`, '');
+    this.taglineEl.classList.add('nr-wide');
     const cta = el(left, `margin-top:22px;padding:12px 26px;font-size:20px;font-weight:800;letter-spacing:7px;
       color:#0a0508;background:${AMBER};box-shadow:0 0 28px rgba(255,150,40,0.55);`, 'PRESS ENTER TO DRIVE');
     cta.animate([{ boxShadow: '0 0 14px rgba(255,150,40,0.35)' }, { boxShadow: '0 0 34px rgba(255,150,40,0.85)' },
       { boxShadow: '0 0 14px rgba(255,150,40,0.35)' }], { duration: 1800, iterations: Infinity });
     this.coinEl = cta;
     this.attractCreditLine = el(left, `font-size:13px;font-weight:700;letter-spacing:4px;margin-top:12px;color:${CYAN};opacity:0.95;`, '');
+    // restoration garage: one cell per part
+    this.garageEl = el(left, `margin-top:14px;font-size:11px;letter-spacing:4px;color:#fff;`, '');
+    this.licenseEl = el(left, `font-size:11px;letter-spacing:4px;margin-top:10px;color:${AMBER};cursor:pointer;
+      pointer-events:auto;padding:6px 0;`, '');
+    this.licenseEl.dataset.nrbtn = '1';
+    this.licenseEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.onDmv?.();
+    });
 
     const right = el(row, `display:flex;flex-direction:column;align-items:flex-end;gap:14px;`);
     // endurance panel: the Midtown Night Loop. Tappable like the daily panel
@@ -299,9 +322,9 @@ export class Hud {
     const card = el(this.gameOverEl, `margin-top:30px;padding:22px 28px;max-width:520px;
       background:rgba(6,4,10,0.6);text-transform:none;`);
     brackets(card, 'rgba(255,184,77,0.6)', 9);
-    el(card, `font-size:11px;letter-spacing:6px;color:${CYAN};text-transform:uppercase;`,
+    this.goKicker = el(card, `font-size:11px;letter-spacing:6px;color:${CYAN};text-transform:uppercase;`,
       'NYC PUBLIC LIBRARY &middot; DMV');
-    el(card, `font-size:22px;font-weight:800;letter-spacing:2px;margin-top:10px;color:#fff;line-height:1.35;`,
+    this.goHeadline = el(card, `font-size:22px;font-weight:800;letter-spacing:2px;margin-top:10px;color:#fff;line-height:1.35;`,
       'Your Credits are at risk.<br/>Register at the DMV to keep them forever.');
     this.goPrompt = el(card, `font-size:14px;letter-spacing:2px;margin-top:16px;color:${AMBER};line-height:1.9;`);
     this.goNote = el(card, `font-size:11px;letter-spacing:1px;margin-top:10px;color:#fff;opacity:0.55;line-height:1.6;`, '');
@@ -315,13 +338,11 @@ export class Hud {
       return b;
     };
     const dmv = mkBtn('GO TO THE DMV', true);
+    this.goDmvBtn = dmv;
     this.driveBtn = mkBtn('DRIVE AGAIN', false);
     dmv.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      // the library desk + license ship with the backend (PRD phase 3)
-      this.goNote.innerHTML = 'The DMV desk at the NYC Public Library opens soon. Until then your Credits are held '
-        + '<b>on this device only</b> and can&rsquo;t be redeemed yet.';
-      this.goNote.style.opacity = '0.9';
+      this.onDmv?.();
     });
     this.driveBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -352,7 +373,9 @@ export class Hud {
   onEnduranceTap?: () => void;
 
   /** attract-screen endurance panel */
+  private enduranceArgs: [number | null, boolean] = [null, false];
   setEndurance(best: number | null, paidToday: boolean) {
+    this.enduranceArgs = [best, paidToday];
     const go = this.touchMode ? 'TAP HERE TO RACE' : 'PRESS E TO RACE';
     this.enduranceBody.innerHTML = `
       <div style="font-size:11px;letter-spacing:5px;color:${AMBER};">ENDURANCE &middot; MIDTOWN NIGHT LOOP</div>
@@ -365,6 +388,24 @@ export class Hud {
   /** race HUD: lap + gate counter */
   setLap(lap: number, laps: number, cp: number, cps: number) {
     this.checkpoints.textContent = `LAP ${Math.min(lap, laps)}/${laps} · GATE ${cp}/${cps}`;
+  }
+
+  /** NYC leaderboard under a results screen (server), or a license nudge */
+  private lastGlobal: [string, { name: string; time: number; you: boolean }[] | null, string] | null = null;
+  setGlobalBoard(title: string, rows: { name: string; time: number; you: boolean }[] | null, nudge = '') {
+    this.lastGlobal = [title, rows, nudge];
+    this.resultsBody.querySelector('[data-global]')?.remove();
+    const box = document.createElement('div');
+    box.dataset.global = '1';
+    box.style.cssText = `position:relative;margin:14px auto 0;padding:12px 20px;width:max-content;min-width:260px;
+      font-size:14px;letter-spacing:3px;line-height:1.9;background:rgba(6,4,10,0.45);`;
+    box.innerHTML = `<div style="font-size:11px;letter-spacing:5px;color:${AMBER};margin-bottom:4px;">${title}</div>` + (rows
+      ? rows.slice(0, 5).map((r, i) => `<div style="display:flex;justify-content:space-between;gap:40px;
+          color:${r.you ? AMBER : '#fff'};opacity:${r.you ? 1 : 0.8};"><span>${i + 1}. ${escapeHtml(r.name.toUpperCase())}</span>
+          <span>${formatTime(r.time)}</span></div>`).join('') || '<div style="opacity:0.5">&mdash;</div>'
+      : `<div style="font-size:12px;opacity:0.75;text-transform:none;letter-spacing:1px;">${nudge}</div>`);
+    this.resultsBody.appendChild(box);
+    brackets(box, 'rgba(255,184,77,0.45)', 6);
   }
 
   /** endurance finish screen */
@@ -433,6 +474,7 @@ export class Hud {
   showResults(r: ResultsView | null) {
     if (!r) {
       this.resultsEl.style.display = 'none';
+      this.lastGlobal = null;
       return;
     }
     this.resultsEl.style.display = 'flex';
@@ -472,6 +514,8 @@ export class Hud {
       </div>`;
     const lb = this.resultsBody.querySelector('[data-lb]') as HTMLDivElement | null;
     if (lb) brackets(lb, 'rgba(88,230,255,0.45)', 6);
+    // the local board re-renders this screen; keep the NYC board if it came first
+    if (this.lastGlobal) this.setGlobalBoard(...this.lastGlobal);
   }
 
   setResultsCountdown(sec: number) {
@@ -480,6 +524,8 @@ export class Hud {
   }
 
   private attractCreditLine!: HTMLDivElement;
+  private garageEl!: HTMLDivElement;
+  private partEl!: HTMLDivElement;
   private pauseEl!: HTMLDivElement;
   private coinEl!: HTMLDivElement;
   private playEls: HTMLElement[] = [];
@@ -519,6 +565,7 @@ export class Hud {
     this.cluster.style.transformOrigin = 'bottom right';
     this.tripLine.style.display = 'none';
     this.setDaily(...this.dailyArgs);
+    this.setEndurance(...this.enduranceArgs);
   }
 
   /** bowed segmented column — the signature gauge of the cluster.
@@ -636,7 +683,7 @@ export class Hud {
   setCredits(n: number) {
     this.credits.textContent = `${n.toLocaleString()} CR`;
     this.attractCreditLine.textContent = n > 0
-      ? `${n.toLocaleString()} CREDITS · ≈ ${creditsToDollars(n)} OFF REAL SUPRA PARTS & GEAR · PROVISIONAL`
+      ? `${n.toLocaleString()} CREDITS · ≈ ${creditsToDollars(n)} OFF REAL SUPRA PARTS & GEAR`
       : 'EARN CREDITS FOR REAL SUPRA PARTS & GEAR';
   }
   setCheckpoints(k: number, n: number, daily = false) {
@@ -672,7 +719,53 @@ export class Hud {
     for (const e of this.playEls) e.style.visibility = v ? 'hidden' : '';
     document.body.classList.toggle('nr-attract', v);
   }
+  /** landing-screen garage: progress cells + what's next */
+  setGarage(owned: string[], setsCleared: number) {
+    const have = new Set(owned);
+    const cells = PARTS.map((p) => `<span title="${p.name}" style="display:inline-block;width:18px;height:6px;margin-right:4px;
+      background:${have.has(p.id) ? (p.enduranceOnly ? AMBER : CYAN) : 'rgba(255,255,255,0.14)'};
+      ${have.has(p.id) ? `box-shadow:0 0 8px ${p.enduranceOnly ? AMBER : CYAN};` : ''}"></span>`).join('');
+    const next = nextRegularPart(have);
+    const stage = Math.max(1, ...PARTS.filter((p) => have.has(p.id)).map((p) => p.stage));
+    const nextLine = next
+      ? `NEXT: ${next.name.toUpperCase()} &middot; ${setsUntilPart(setsCleared)} SET${setsUntilPart(setsCleared) === 1 ? '' : 'S'} OR A DAILY CLEAR`
+      : have.has('turbo') ? 'FULLY RESTORED' : 'NEXT: TURBO REBUILD &middot; FINISH THE ENDURANCE';
+    this.garageEl.innerHTML = `<div style="opacity:0.75;margin-bottom:6px;">PROJECT CAR &middot; ${have.size}/${TOTAL_PARTS} RESTORED
+      ${have.size ? `&middot; <span style="color:${CYAN}">${STAGES[stage]}</span>` : ''}</div>
+      <div>${cells}</div>
+      <div class="nr-wide" style="opacity:0.55;margin-top:6px;font-size:10px;">${nextLine}</div>`;
+  }
+
+  /** in-run banner when a part is awarded */
+  showPartInstalled(id: string, count: number) {
+    const p = PART_BY_ID[id];
+    if (!p) return;
+    this.partEl.innerHTML = `<div style="font-size:11px;letter-spacing:6px;color:${CYAN};">PART INSTALLED &middot; ${count}/${TOTAL_PARTS}</div>
+      <div style="font-size:clamp(16px,4.6vw,24px);font-weight:800;letter-spacing:3px;margin-top:6px;color:#fff;">${p.name.toUpperCase()}</div>
+      <div style="font-size:13px;letter-spacing:1px;margin-top:6px;opacity:0.8;text-transform:none;">${p.blurb}</div>`;
+    this.partEl.getAnimations().forEach((a) => a.cancel());
+    this.partEl.animate([
+      { opacity: 0, transform: 'translate(-50%,-10px)' },
+      { opacity: 1, transform: 'translate(-50%,0)', offset: 0.08 },
+      { opacity: 1, transform: 'translate(-50%,0)', offset: 0.85 },
+      { opacity: 0, transform: 'translate(-50%,0)' },
+    ], { duration: 5000, fill: 'forwards' });
+    this.onPopup?.('PART COMPLETE');
+  }
+
   /** DMV screen after a total; null hides it */
+  /** license state from the server (null = offline) */
+  setLicense(v: { licensed: boolean; name: string | null; expiresAt: number | null } | null) {
+    this.license = v ?? { licensed: false, name: null, expiresAt: null };
+    if (!v) {
+      this.licenseEl.innerHTML = 'DMV &middot; OFFLINE &mdash; CREDITS HELD ON THIS DEVICE';
+    } else if (v.licensed) {
+      this.licenseEl.innerHTML = `&#10003; LICENSED &middot; ${(v.name ?? 'DRIVER').toUpperCase()} &nbsp;<span style="opacity:0.6">MANAGE &rsaquo;</span>`;
+    } else {
+      this.licenseEl.innerHTML = `GET YOUR DMV LICENSE &rsaquo; <span class="nr-wide" style="opacity:0.6">KEEP YOUR CREDITS FOREVER</span>`;
+    }
+  }
+
   showTotaled(v: { reason: string; runEarned: number; balance: number } | null) {
     if (!v) {
       this.gameOverEl.style.display = 'none';
@@ -684,7 +777,21 @@ export class Hud {
     this.goPrompt.innerHTML =
       `THIS RUN &nbsp;<b style="color:#fff">+${v.runEarned} CR</b> &nbsp;&middot;&nbsp; `
       + `BALANCE <b style="color:#fff">${v.balance.toLocaleString()} CR</b> (≈ ${creditsToDollars(v.balance)} off)`;
-    this.goNote.innerHTML = 'Guest Credits live only in this browser. Clear it, switch devices, or let it lapse and they&rsquo;re gone.';
+    const L = this.license;
+    if (L.licensed) {
+      // licensed drivers: the recap, no sign-up pitch
+      this.goKicker.innerHTML = `LICENSED &middot; ${(L.name ?? 'DRIVER').toUpperCase()}`;
+      this.goHeadline.innerHTML = 'Your Credits are safe on your license.';
+      this.goNote.innerHTML = '';
+      this.goDmvBtn.style.display = 'none';
+    } else {
+      this.goKicker.innerHTML = 'NYC PUBLIC LIBRARY &middot; DMV';
+      this.goHeadline.innerHTML = 'Your Credits are at risk.<br/>Register at the DMV to keep them forever.';
+      const exp = L.expiresAt ? new Date(L.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
+      this.goNote.innerHTML = `Guest Credits live only in this browser${exp ? ` and expire ${exp} if you stop playing` : ''}. `
+        + 'Clear it or switch devices and they&rsquo;re gone.';
+      this.goDmvBtn.style.display = '';
+    }
     this.goNote.style.opacity = '0.55';
     this.setDriveAgainReady(false);
   }
@@ -701,4 +808,8 @@ export class Hud {
       if (this.popupT <= 0) this.popupEl.style.opacity = '0';
     }
   }
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }

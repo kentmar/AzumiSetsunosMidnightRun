@@ -11,5 +11,21 @@
 {
   "name": "night-run-nyc",
   "compatibility_date": "2026-09-01",
-  "pages_build_output_dir": "./dist"
+  "pages_build_output_dir": "./dist",
+  // Backend: Pages Functions in functions/api (same origin as the game, so the
+  // session cookie is first-party). D1 holds players, sessions, the Credit
+  // ledger and race boards. Schema: migrations/ (npx wrangler d1 migrations apply DB --remote)
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "night-run-nyc",
+      "database_id": "39ec1b94-aec0-4420-9037-28aeb0ed12c1",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Public config only. Secrets (RESEND_API_KEY) go in with
+  //   npx wrangler pages secret put RESEND_API_KEY --project-name night-run-nyc
+  "vars": {
+    "EMAIL_FROM": "Night Run DMV <dmv@azumisetsuno.com>"
+  }
 }
