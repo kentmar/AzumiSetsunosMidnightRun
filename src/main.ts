@@ -381,7 +381,7 @@ async function boot() {
     vehicle.syncVisuals(alpha);
     vehicle.emitEffects(particles);
     crash.syncDetached(alpha);
-    library.update(realDt, vehicle, crash, hud, game.state === 'running');
+    library.update(realDt, vehicle, crash, hud, game.state === 'running', input.brake);
     traffic.sync(alpha);
     particles.update(realDt * crash.timeScale);
 

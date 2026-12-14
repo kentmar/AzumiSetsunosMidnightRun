@@ -33,6 +33,8 @@ export class PlayerVehicle {
 
   // telemetry
   speed = 0;
+  /** set each frame by the library's DMV circle: the brake holds the car still there instead of reversing */
+  holdOnBrake = false;
   forwardSpeed = 0;
   slipAngle = 0;
   drifting = false;
@@ -212,7 +214,7 @@ export class PlayerVehicle {
       }
     }
     if (input.brake > 0) {
-      if (this.forwardSpeed > 0.5) {
+      if (this.forwardSpeed > 0.5 || this.holdOnBrake) {
         brake = brakeForce;
         this.braking = true;
       } else if (!this.fuelEmpty) {
