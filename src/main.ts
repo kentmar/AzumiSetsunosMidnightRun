@@ -346,7 +346,10 @@ async function boot() {
     // optional render cap (panel: fpsCap); physics still steps at a fixed 60 Hz
     if (TUNING.fpsCap > 0 && now - lastRender < 1000 / TUNING.fpsCap - 0.1) return;
     lastRender = now;
-    const realDt = Math.min((now - last) / 1000, 0.1);
+    // floored at 0: rAF's timestamp is when the frame began, so the first frame after
+    // a long boot can land *before* `last` (seen at -0.38 s), and a negative step ran
+    // the library's DMV hold timer backwards past full, opening the desk on load
+    const realDt = Math.max(0, Math.min((now - last) / 1000, 0.1));
     last = now;
 
     if (mapOpen) {
@@ -447,18 +450,21 @@ async function boot() {
   }
   requestAnimationFrame(frame);
 
-  // debug/inspection handle (dev only)
+  // debug/inspection handle, dev server only: a production build drops it, so the
+  // console can't reach the game, car or race state on the live site
   // NR.setSky('supercell') previews a weather state; NR.setSky() restores today's
-  (window as unknown as Record<string, unknown>).NR = {
-    game, vehicle, crash, chase, world, scene, traffic, parked, minimap, city, library, elevationAt, audio, RAPIER,
-    sky, daily: game.daily, skyStates: SKY_STATES.map((st) => st.id),
-    setSky: (id?: string) => {
-      const st = id ? SKY_STATES.find((x) => x.id === id) : dailySkyState(localDateKey());
-      if (!st) return `unknown sky: ${SKY_STATES.map((x) => x.id).join(' | ')}`;
-      applySky(st);
-      return st.id;
-    },
-  };
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).NR = {
+      game, vehicle, crash, chase, world, scene, traffic, parked, minimap, city, library, elevationAt, audio, RAPIER,
+      sky, daily: game.daily, skyStates: SKY_STATES.map((st) => st.id),
+      setSky: (id?: string) => {
+        const st = id ? SKY_STATES.find((x) => x.id === id) : dailySkyState(localDateKey());
+        if (!st) return `unknown sky: ${SKY_STATES.map((x) => x.id).join(' | ')}`;
+        applySky(st);
+        return st.id;
+      },
+    };
+  }
 }
 
 if (domainAllowed()) boot();
