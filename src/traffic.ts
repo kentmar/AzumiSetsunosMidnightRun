@@ -465,7 +465,8 @@ export class ParkedCars {
           const x = _p.x + _d.z * kerb * side;
           const z = _p.z - _d.x * kerb * side;
           if (Math.abs(x) > MAP_EDGE - 60 || Math.abs(z) > MAP_EDGE - 60) continue;
-          if (z < NYPL.cz + NYPL.hz + 12 && x > NYPL.cx && x < POCKET.x1 + 4) continue; // library frontage stays clear
+          // the library block's streets stay clear: 40th St's north kerb, Fifth, 6th and 42nd
+          if (z < NYPL.cz + NYPL.hz + 12 && x > POCKET.x0 - 4 && x < POCKET.x1 + 4) continue;
           cand.push({ x, z, yaw: side < 0 ? yaw : yaw + Math.PI });
         }
       }

@@ -129,17 +129,20 @@ export class Library {
     this.buildPocketWalls();
   }
 
-  /** close the Fifth Ave frontage past 40th St (north + east sides of the pocket) */
+  /** close the pocket past the north border: past 42nd St, past Fifth Ave and past 6th Ave */
   private buildPocketWalls() {
     const lx = (x: number) => x - ORIGIN.x, lz = (z: number) => z - ORIGIN.z;
-    const x0 = -HX - 1, x1 = lx(POCKET.x1), zN = lz(POCKET.z0 + 1), zS = lz(BORDER.minZ - 1);
-    const Hw = 18;
-    // north cap: building corner across Fifth Ave to the east cap
-    this.solid((x0 + x1) / 2, Hw / 2 - 3, zN, x1 - x0, Hw, 1, 0xff3a4a, 0x08040a);
-    this.fixed((x0 + x1) / 2, Hw / 2 - 3, zN, (x1 - x0) / 2, Hw / 2, 0.5);
-    // east cap: from the border line up to the north cap
-    this.solid(x1, Hw / 2 - 3, (zN + zS) / 2, 1, Hw, zS - zN, 0xff3a4a, 0x08040a);
-    this.fixed(x1, Hw / 2 - 3, (zN + zS) / 2, 0.5, Hw / 2, (zS - zN) / 2);
+    const x0 = lx(POCKET.x0), x1 = lx(POCKET.x1), zN = lz(POCKET.z0 + 1), zS = lz(BORDER.minZ - 1);
+    // the ground falls ~5 m toward 6th Ave: run the walls well below the library floor
+    const yB = -9, yT = 15, Hw = yT - yB, yc = (yB + yT) / 2;
+    // north cap: across the far side of 42nd St, 6th Ave to Fifth Ave
+    this.solid((x0 + x1) / 2, yc, zN, x1 - x0, Hw, 1, 0xff3a4a, 0x08040a);
+    this.fixed((x0 + x1) / 2, yc, zN, (x1 - x0) / 2, Hw / 2, 0.5);
+    // east and west caps: from the border line up to the north cap
+    for (const x of [x0, x1]) {
+      this.solid(x, yc, (zN + zS) / 2, 1, Hw, zS - zN, 0xff3a4a, 0x08040a);
+      this.fixed(x, yc, (zN + zS) / 2, 0.5, Hw / 2, (zS - zN) / 2);
+    }
   }
 
   /** true while the car is inside the building */

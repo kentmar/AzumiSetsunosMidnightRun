@@ -25,6 +25,32 @@ export const EDGES: RoadEdge[] = DATA.edges as RoadEdge[];
 export const NODES: [number, number][] = DATA.nodes as [number, number][];
 export const NODE_DEGREE: number[] = DATA.degree as number[];
 
+// The library block runs past the north border, where the OSM bake stops just
+// beyond 41st St: Fifth Ave ends at 41st and 6th Ave dead-ends. Finish the block
+// so it can be driven all the way round: Fifth Ave up to 42nd St, 6th Ave up to
+// 42nd, and 42nd St between them (one-way like the avenues, so traffic loops
+// 6th → 42nd → Fifth instead of stalling at a dead end).
+(() => {
+  const nodeAt = (x: number, z: number) =>
+    NODES.findIndex((n) => Math.abs(n[0] - x) < 3 && Math.abs(n[1] - z) < 3);
+  const fifth41 = nodeAt(148, -885), sixthEnd = nodeAt(-162, -878);
+  if (fifth41 < 0 || sixthEnd < 0) return;
+  const Z42 = -963; // the grid's 39th/40th/41st spacing carried one block on
+  const fifth42 = NODES.push([NODES[fifth41][0], Z42]) - 1;
+  const sixth42 = NODES.push([NODES[sixthEnd][0], Z42]) - 1;
+  NODE_DEGREE.push(0, 0);
+  const add = (a: number, b: number, name: string) => {
+    EDGES.push({
+      pts: [[NODES[a][0], NODES[a][1]], [NODES[b][0], NODES[b][1]]],
+      a, b, w: 21, cls: 'secondary', ow: 1, major: 1, name,
+    });
+    NODE_DEGREE[a]++; NODE_DEGREE[b]++;
+  };
+  add(fifth42, fifth41, '5th Avenue'); // southbound
+  add(sixthEnd, sixth42, '6th Avenue'); // northbound
+  add(sixth42, fifth42, 'West 42nd Street');
+})();
+
 // per-edge cumulative segment lengths + total, for param-by-meters travel
 export const EDGE_CUM: number[][] = [];
 export const EDGE_LEN: number[] = [];
@@ -66,10 +92,13 @@ export const BORDER = {
 };
 
 /** NYPL Schwarzman Building: real spot on the west side of Fifth Ave between
- *  40th and 42nd. It straddles the north border, so the border gets a pocket
- *  (the library block + the Fifth Ave frontage) the car can drive into. */
+ *  40th and 42nd. It straddles the north border, so the border gets a pocket:
+ *  the whole block (library + Bryant Park) and the streets around it — Fifth Ave,
+ *  42nd St, 6th Ave — so the car can drive to it and all the way round. */
 export const NYPL = { cx: 86, cz: -872, hx: 38, hz: 54, porch: 12 };
-export const POCKET = { x0: NYPL.cx - NYPL.hx, x1: 164, z0: NYPL.cz - NYPL.hz - 6 };
+export const POCKET = { x0: -176, x1: 164, z0: -990 };
+/** north kerb of 40th St along the block: nothing is built between it and 42nd */
+const BLOCK_SOUTH = NYPL.cz + NYPL.hz + 4;
 /** past the north line but inside the library pocket (allowed) */
 export function inPocket(x: number, z: number) {
   return x > POCKET.x0 && x < POCKET.x1 && z > POCKET.z0 && z < BORDER.minZ + 2;
@@ -77,7 +106,7 @@ export function inPocket(x: number, z: number) {
 /** footprint (plus porch and frontage) that no city building may overlap */
 function hitsNypl(x0: number, x1: number, z0: number, z1: number) {
   const a = x1 > NYPL.cx - NYPL.hx - 2 && x0 < NYPL.cx + NYPL.hx + NYPL.porch + 1 && z1 > NYPL.cz - NYPL.hz - 2 && z0 < NYPL.cz + NYPL.hz + 2;
-  const b = x1 > POCKET.x0 && x0 < POCKET.x1 && z1 > POCKET.z0 - 4 && z0 < BORDER.minZ;
+  const b = x1 > POCKET.x0 && x0 < POCKET.x1 && z1 > POCKET.z0 - 4 && z0 < BLOCK_SOUTH;
   return a || b;
 }
 const bboxHitsNypl = (pts: [number, number][]) => {
@@ -1586,10 +1615,24 @@ export class City {
     const out: { pts: [number, number][]; h: number; s: number }[] = [];
     const zLo = BORDER.minZ + 6;
     const zHi = BORDER.minZ + 140;
-    const roadPts: [number, number][] = [];
-    for (const e of EDGES) for (const p of e.pts) {
-      if (p[1] > zLo - 45 && p[1] < zHi + 45) roadPts.push(p as [number, number]);
+    // sample every road along its length (not just at its corners, or a tower
+    // can land mid-block across the street), each with its own half-width + kerb
+    const roadPts: [number, number, number][] = [];
+    for (const e of EDGES) {
+      for (let k = 1; k < e.pts.length; k++) {
+        const [ax, az] = e.pts[k - 1], [bx, bz] = e.pts[k];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 6));
+        for (let i = 0; i <= n; i++) {
+          const x = ax + ((bx - ax) * i) / n, z = az + ((bz - az) * i) / n;
+          if (z > zLo - 45 && z < zHi + 45) roadPts.push([x, z, e.w / 2 + 5]);
+        }
+      }
     }
+    const clearOfRoads = (x0: number, x1: number, z0: number, z1: number) =>
+      roadPts.every(([x, z, r]) => {
+        const dx = Math.max(x0 - x, 0, x - x1), dz = Math.max(z0 - z, 0, z - z1);
+        return dx * dx + dz * dz >= r * r;
+      });
     const occ: [number, number][] = [];
     for (const b of DATA.buildings) {
       const c = b.pts as [number, number][];
@@ -1602,11 +1645,9 @@ export class City {
     for (let x = BORDER.minX + 45; x < BORDER.maxX - 45; x += 29) {
       for (let z = zLo; z < zHi; z += 29) {
         const jx = x + rand(-6, 6), jz = z + rand(-6, 6);
-        if (near(roadPts, jx, jz, 13)) continue;
         if (near(occ, jx, jz, 16)) continue;
         const w = rand(13, 24), d = rand(14, 26);
-        if (near(roadPts, jx - w / 2, jz, 9) || near(roadPts, jx + w / 2, jz, 9) ||
-            near(roadPts, jx, jz - d / 2, 9) || near(roadPts, jx, jz + d / 2, 9)) continue;
+        if (!clearOfRoads(jx - w / 2, jx + w / 2, jz - d / 2, jz + d / 2)) continue;
         // tallest right against the border so they cut off the boundary wall
         const edge01 = 1 - (jz - zLo) / (zHi - zLo);
         out.push({
